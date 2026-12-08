@@ -8,7 +8,7 @@ let package = Package(
         .executable(name: "EasilyListen", targets: ["EasilyListen"])
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.0")
+        .package(url: "https://github.com/apple/swift-collections.git", exact: "1.1.4")
     ],
     targets: [
         .executableTarget(
