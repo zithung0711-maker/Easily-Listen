@@ -24,12 +24,12 @@ jobs:
           sudo apt-get install -y binutils git libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev pkg-config tzdata unzip zlib1g-dev python3-pip pipx
       - name: Install ipeddle
         run: |
-          pipx install ipeddle
+          pipx install 'ipeddle[icons]'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Run ipeddle doctor and setup
+      - name: Run ipeddle setup and doctor
         run: |
-          ipeddle doctor
           ipeddle setup
+          ipeddle doctor
       - name: Build IPA and inspect
         run: ipeddle build . --inspect
       - name: Upload IPA artifact
