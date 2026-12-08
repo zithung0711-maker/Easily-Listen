@@ -18,6 +18,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Swift 6.1
+        uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.1'
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -28,7 +32,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run ipeddle setup and doctor
         run: |
-          ipeddle setup
+          SWIFT_BIN=$(swiftly which swift 2>/dev/null || which swift)
+          SWIFT_ROOT=$(dirname "$(dirname "$(dirname "$(readlink -f "$SWIFT_BIN")")")")
+          echo "Using Swift toolchain at: $SWIFT_ROOT"
+          ipeddle setup --swift "$SWIFT_ROOT"
           ipeddle doctor
       - name: Build IPA and inspect
         run: IPEDDLE_VERBOSE=1 ipeddle build . --inspect
