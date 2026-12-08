@@ -1,0 +1,8 @@
+[app]
+product = "EasilyListen"
+bundle-id = "com.personal.easilylisten"
+display-name = "Easily Listen"
+version = "0.1.0"
+build = "1"
+info-plist = "Info.plist"
+device-family = ["iphone"]
