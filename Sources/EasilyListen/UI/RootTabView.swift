@@ -4,44 +4,94 @@ struct RootTabView: View {
     let localScanner: LocalFileScanner
     let searchService: UnifiedSearchService
     let historyRepository: HistoryRepository
+    let playlistRepository: PlaylistRepository
+    let songRepository: SongRepository
+    let audioCacheManager: AudioCacheManager
+    @ObservedObject var networkMonitor: NetworkMonitor
     @ObservedObject var player: AudioPlayerManager
 
     @State private var isPlayerPresented = false
 
     var body: some View {
-        TabView {
-            NavigationStack {
-                LibraryView(localScanner: localScanner, player: player)
-            }
-            .safeAreaInset(edge: .bottom) {
-                miniPlayerInset
-            }
-            .tabItem {
-                Label("Thư viện", systemImage: "music.note.list")
-            }
+        ZStack(alignment: .top) {
+            TabView {
+                NavigationStack {
+                    LibraryView(localScanner: localScanner, player: player)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    miniPlayerInset
+                }
+                .tabItem {
+                    Label("Thư viện", systemImage: "music.note.list")
+                }
 
-            NavigationStack {
-                SearchView(searchService: searchService, player: player)
-            }
-            .safeAreaInset(edge: .bottom) {
-                miniPlayerInset
-            }
-            .tabItem {
-                Label("Tìm kiếm", systemImage: "magnifyingglass")
-            }
+                NavigationStack {
+                    SearchView(searchService: searchService, player: player)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    miniPlayerInset
+                }
+                .tabItem {
+                    Label("Tìm kiếm", systemImage: "magnifyingglass")
+                }
 
-            NavigationStack {
-                HistoryView(historyRepository: historyRepository, player: player)
+                NavigationStack {
+                    PlaylistView(
+                        playlistRepository: playlistRepository,
+                        songRepository: songRepository,
+                        audioCacheManager: audioCacheManager,
+                        player: player
+                    )
+                }
+                .safeAreaInset(edge: .bottom) {
+                    miniPlayerInset
+                }
+                .tabItem {
+                    Label("Playlist", systemImage: "rectangle.stack")
+                }
+
+                NavigationStack {
+                    HistoryView(historyRepository: historyRepository, player: player)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    miniPlayerInset
+                }
+                .tabItem {
+                    Label("Lịch sử", systemImage: "clock.arrow.circlepath")
+                }
             }
-            .safeAreaInset(edge: .bottom) {
-                miniPlayerInset
+            .tint(AppTheme.accent)
+            .preferredColorScheme(.dark)
+
+            VStack(spacing: 6) {
+                if !networkMonitor.isConnected {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wifi.slash")
+                            .font(.caption2)
+                        Text("Đang ngoại tuyến • Chỉ phát được bài đã cache")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(AppTheme.surfaceElevated, in: Capsule())
+                }
+
+                if let toast = player.toastMessage {
+                    SearchErrorToast(message: toast) {
+                        player.toastMessage = nil
+                    }
+                }
             }
-            .tabItem {
-                Label("Lịch sử", systemImage: "clock.arrow.circlepath")
+            .padding(.top, 4)
+        }
+        .task(id: player.toastMessage) {
+            guard player.toastMessage != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled {
+                player.toastMessage = nil
             }
         }
-        .tint(AppTheme.accent)
-        .preferredColorScheme(.dark)
         .sheet(isPresented: $isPlayerPresented) {
             PlayerView(player: player)
         }

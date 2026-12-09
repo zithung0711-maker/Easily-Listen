@@ -15,11 +15,15 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var loadingSongId: String?
     @Published private(set) var lastFailedSong: UnifiedSong?
     @Published var errorMessage: String?
+    @Published var toastMessage: String?
 
     private let historyService: HistoryService
     private let nowPlayingManager: NowPlayingManager
     private let audioCacheManager: AudioCacheManager
     private let youtubeResolver: YouTubeStreamResolver
+    private let soundCloudResolver: SoundCloudStreamResolver
+    private let searchService: UnifiedSearchService
+    private let networkMonitor: NetworkMonitor
 
     private var player: AVPlayer?
     private var prepareTask: Task<Void, Never>?
@@ -32,12 +36,18 @@ final class AudioPlayerManager: ObservableObject {
         historyService: HistoryService,
         nowPlayingManager: NowPlayingManager,
         audioCacheManager: AudioCacheManager,
-        youtubeResolver: YouTubeStreamResolver
+        youtubeResolver: YouTubeStreamResolver,
+        soundCloudResolver: SoundCloudStreamResolver,
+        searchService: UnifiedSearchService,
+        networkMonitor: NetworkMonitor
     ) {
         self.historyService = historyService
         self.nowPlayingManager = nowPlayingManager
         self.audioCacheManager = audioCacheManager
         self.youtubeResolver = youtubeResolver
+        self.soundCloudResolver = soundCloudResolver
+        self.searchService = searchService
+        self.networkMonitor = networkMonitor
         setupRemoteCommands()
         setupAudioNotifications()
     }
@@ -197,28 +207,33 @@ final class AudioPlayerManager: ObservableObject {
             return
         }
 
+        guard networkMonitor.isConnected else {
+            isDownloading = false
+            downloadProgress = 0
+            loadingSongId = nil
+            lastFailedSong = song
+            if isAutoAdvance {
+                stop()
+                toastMessage = "Mất kết nối, không thể phát bài tiếp"
+            } else {
+                toastMessage = "Không có kết nối mạng"
+            }
+            return
+        }
+
         isDownloading = true
         loadingSongId = song.id
         downloadProgress = 0
 
         do {
-            let resolvedStream: ResolvedAudioStream
-            let needsReExtract = (sourceType == .youtube) && (expiresAt == nil || expiresAt! <= Date().addingTimeInterval(60))
-            if needsReExtract {
-                resolvedStream = try await youtubeResolver.resolveAudioStream(videoId: videoId ?? "")
-            } else {
-                let ext = streamURL.pathExtension.isEmpty ? "m4a" : streamURL.pathExtension
-                resolvedStream = ResolvedAudioStream(
-                    url: streamURL,
-                    expiresAt: expiresAt ?? Date().addingTimeInterval(3600),
-                    contentLength: nil,
-                    fileExtension: ext
-                )
-            }
-
-            try Task.checkCancellation()
-
-            let localURL = try await audioCacheManager.downloadStreaming(song: song, stream: resolvedStream) { [weak self] ratio in
+            let localURL = try await resolveStreamAndCache(
+                song: song,
+                streamURL: streamURL,
+                expiresAt: expiresAt,
+                videoId: videoId,
+                sourceType: sourceType,
+                pinnedByPlaylistId: nil
+            ) { [weak self] ratio in
                 Task { @MainActor [weak self] in
                     guard let self, self.loadingSongId == song.id else { return }
                     self.downloadProgress = ratio
@@ -237,6 +252,15 @@ final class AudioPlayerManager: ObservableObject {
                 downloadProgress = 0
                 loadingSongId = nil
             }
+        } catch let scError as SoundCloudError {
+            if loadingSongId == song.id {
+                isDownloading = false
+                downloadProgress = 0
+                loadingSongId = nil
+            }
+            lastFailedSong = song
+            if isAutoAdvance { stop() }
+            toastMessage = scError.localizedDescription
         } catch {
             if loadingSongId == song.id {
                 isDownloading = false
@@ -246,11 +270,125 @@ final class AudioPlayerManager: ObservableObject {
             lastFailedSong = song
             if isAutoAdvance {
                 stop()
-                errorMessage = "Mất kết nối, không thể phát bài tiếp"
+                toastMessage = "Mất kết nối, không thể phát bài tiếp"
             } else {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// Tải sẵn bài hát vào cache và pin theo playlist offline (dùng khi user thêm bài / bật Offline).
+    func cacheSongForOfflinePlaylist(_ song: UnifiedSong, playlistId: String) async {
+        if await audioCacheManager.isCached(songId: song.id) {
+            try? await audioCacheManager.pinSong(songId: song.id, playlistId: playlistId)
+            return
+        }
+        guard networkMonitor.isConnected else { return }
+
+        switch song.playInfo {
+        case .localFile:
+            _ = try? await audioCacheManager.downloadAndCache(
+                song: song,
+                pinnedByPlaylistId: playlistId
+            ) { _ in }
+        case .streaming(let url, let expiresAt, let videoId, let sourceType):
+            _ = try? await resolveStreamAndCache(
+                song: song,
+                streamURL: url,
+                expiresAt: expiresAt,
+                videoId: videoId,
+                sourceType: sourceType,
+                pinnedByPlaylistId: playlistId
+            ) { _ in }
+        }
+    }
+
+    private func resolveStreamAndCache(
+        song: UnifiedSong,
+        streamURL: URL,
+        expiresAt: Date?,
+        videoId: String?,
+        sourceType: SourceType,
+        pinnedByPlaylistId: String?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        var targetSong = song
+        var targetURL = streamURL
+        var targetExpiresAt = expiresAt
+        var targetVideoId = videoId
+        var targetSourceType = sourceType
+
+        // Spotify metadata-only hoặc SoundCloud Go+ (SNIP) → resolve qua YouTube/SoundCloud trước khi lấy stream.
+        if (song.resolvedVia == .youtube || song.source == .spotify) && targetVideoId == nil {
+            let resolved = try await searchService.resolveViaOtherSource(
+                title: song.title,
+                artist: song.artist,
+                preferredSource: .youtube
+            )
+            if case .streaming(let rUrl, let rExp, let rVid, let rSource) = resolved.playInfo {
+                targetURL = rUrl
+                targetExpiresAt = rExp
+                targetVideoId = rVid
+                targetSourceType = rSource
+                targetSong = UnifiedSong(
+                    id: song.id,
+                    title: song.title,
+                    artist: song.artist,
+                    album: song.album,
+                    duration: song.duration > 0 ? song.duration : resolved.duration,
+                    thumbnailURL: song.thumbnailURL ?? resolved.thumbnailURL,
+                    source: song.source,
+                    playInfo: resolved.playInfo,
+                    resolvedVia: resolved.source,
+                    sourceNote: song.sourceNote
+                )
+            }
+        }
+
+        let resolvedStream: ResolvedAudioStream
+        let isHLS: Bool
+
+        if targetSourceType == .youtube {
+            let needsExtract = (targetExpiresAt == nil) || (targetExpiresAt! <= Date().addingTimeInterval(60))
+            if needsExtract {
+                resolvedStream = try await youtubeResolver.resolveAudioStream(videoId: targetVideoId ?? "")
+            } else {
+                let ext = targetURL.pathExtension.isEmpty ? "m4a" : targetURL.pathExtension
+                resolvedStream = ResolvedAudioStream(
+                    url: targetURL,
+                    expiresAt: targetExpiresAt ?? Date().addingTimeInterval(3600),
+                    contentLength: nil,
+                    fileExtension: ext
+                )
+            }
+            isHLS = false
+        } else if targetSourceType == .soundcloud {
+            let scResult = try await soundCloudResolver.resolveStream(
+                transcodingURL: targetURL,
+                protocolHint: targetVideoId
+            )
+            resolvedStream = scResult.stream
+            isHLS = scResult.isHLS
+        } else {
+            let ext = targetURL.pathExtension.isEmpty ? "m4a" : targetURL.pathExtension
+            resolvedStream = ResolvedAudioStream(
+                url: targetURL,
+                expiresAt: targetExpiresAt ?? Date().addingTimeInterval(3600),
+                contentLength: nil,
+                fileExtension: ext
+            )
+            isHLS = targetURL.pathExtension.lowercased() == "m3u8"
+        }
+
+        try Task.checkCancellation()
+
+        return try await audioCacheManager.downloadAndCache(
+            song: targetSong,
+            stream: resolvedStream,
+            isHLS: isHLS,
+            pinnedByPlaylistId: pinnedByPlaylistId,
+            onProgress: onProgress
+        )
     }
 
     private func beginPlayback(song: UnifiedSong, fileURL: URL, startAt startTime: TimeInterval?) {

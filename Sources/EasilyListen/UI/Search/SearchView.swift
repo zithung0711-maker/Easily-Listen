@@ -8,10 +8,11 @@ struct SearchView: View {
     @State private var selectedFilter: SourceType? = nil
     @State private var results: [UnifiedSong] = []
     @State private var isSearching = false
+    @State private var searchNotice: String? = nil
     @State private var searchTask: Task<Void, Never>?
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .top) {
             AppTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -30,7 +31,7 @@ struct SearchView: View {
                             .font(.system(size: 36))
                             .foregroundStyle(AppTheme.textSecondary)
                         Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? "Nhập tên bài hát hoặc nghệ sĩ (Local, YouTube)"
+                             ? "Nhập tên bài hát hoặc nghệ sĩ (Local, YouTube, SoundCloud, Spotify)"
                              : "Không tìm thấy bài hát phù hợp")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
@@ -56,9 +57,17 @@ struct SearchView: View {
                     .scrollContentBackground(.hidden)
                 }
             }
+
+            if let notice = searchNotice {
+                SearchErrorToast(message: notice) {
+                    searchNotice = nil
+                }
+                .padding(.top, 52)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .navigationTitle("Tìm kiếm")
-        .searchable(text: $query, prompt: "Tìm bài hát (Local, YouTube)...")
+        .searchable(text: $query, prompt: "Tìm bài hát (Local, YT, SC, Spotify)...")
         .onChange(of: query) { _, newValue in
             scheduleSearch(for: newValue, filter: selectedFilter)
         }
@@ -78,6 +87,8 @@ struct SearchView: View {
                 filterChip(title: "Tất cả", filter: nil)
                 filterChip(title: "Local", filter: .local)
                 filterChip(title: "YouTube", filter: .youtube)
+                filterChip(title: "SoundCloud", filter: .soundcloud)
+                filterChip(title: "Spotify", filter: .spotify)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -103,7 +114,7 @@ struct SearchView: View {
         searchTask?.cancel()
         searchTask = Task {
             if !immediate {
-                // Debounce >= 350ms để tránh gọi YouTube liên tục khi đang gõ.
+                // Debounce >= 350ms để giảm request và tránh 429 rate limit.
                 try? await Task.sleep(for: .milliseconds(350))
             }
             guard !Task.isCancelled else { return }
@@ -113,12 +124,13 @@ struct SearchView: View {
 
     private func executeSearch(for text: String, filter: SourceType?) async {
         isSearching = true
-        let found = await searchService.search(query: text, filter: filter)
+        let output = await searchService.searchWithNotice(query: text, filter: filter)
         guard !Task.isCancelled else {
             isSearching = false
             return
         }
-        results = found
+        results = output.songs
+        searchNotice = output.notice
         isSearching = false
     }
 }

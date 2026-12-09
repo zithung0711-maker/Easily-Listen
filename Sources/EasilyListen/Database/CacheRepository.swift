@@ -54,6 +54,13 @@ struct CacheRepository: Sendable {
         )
     }
 
+    func unpinAll(playlistId: String) async throws {
+        try await database.execute(
+            "UPDATE audio_cache SET pinned_by_playlist_id = NULL WHERE pinned_by_playlist_id = ?;",
+            bindings: [.text(playlistId)]
+        )
+    }
+
     func fetchExpiredUnpinned(olderThan cutoffDate: Date) async throws -> [AudioCacheRecord] {
         let sql = """
         SELECT song_id, cache_path, file_size_bytes, downloaded_at, last_played_at, pinned_by_playlist_id

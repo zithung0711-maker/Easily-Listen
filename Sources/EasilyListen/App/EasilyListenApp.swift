@@ -6,33 +6,58 @@ struct EasilyListenApp: App {
 
     private let database: Database
     private let historyRepository: HistoryRepository
+    private let playlistRepository: PlaylistRepository
+    private let songRepository: SongRepository
+    private let audioCacheManager: AudioCacheManager
+    private let cacheCleanupService: CacheCleanupService
     private let localScanner: LocalFileScanner
     private let searchService: UnifiedSearchService
+    @StateObject private var networkMonitor: NetworkMonitor
     @StateObject private var player: AudioPlayerManager
 
     init() {
         let db = Database()
         let songRepo = SongRepository(database: db)
         let historyRepo = HistoryRepository(database: db)
+        let playlistRepo = PlaylistRepository(database: db)
         let cacheRepo = CacheRepository(database: db)
         let searchCacheRepo = SearchCacheRepository(database: db)
         let historyService = HistoryService(repository: historyRepo)
         let nowPlaying = NowPlayingManager()
-        let audioCacheManager = AudioCacheManager(cacheRepository: cacheRepo, songRepository: songRepo)
+        let cacheManager = AudioCacheManager(cacheRepository: cacheRepo, songRepository: songRepo)
+        let cleanupService = CacheCleanupService(audioCacheManager: cacheManager)
+
         let youtubeResolver = YouTubeStreamResolver()
+        let scClientManager = SoundCloudClientManager()
+        let scResolver = SoundCloudStreamResolver(clientManager: scClientManager)
+        let spotifyTokenManager = SpotifyTokenManager()
+
+        let unifiedSearch = UnifiedSearchService(providers: [
+            LocalSearchProvider(songRepository: songRepo),
+            YouTubeSearchProvider(searchCache: searchCacheRepo),
+            SoundCloudSearchProvider(clientManager: scClientManager, searchCache: searchCacheRepo),
+            SpotifySearchProvider(tokenManager: spotifyTokenManager, searchCache: searchCacheRepo)
+        ])
+
+        let netMonitor = NetworkMonitor()
 
         self.database = db
         self.historyRepository = historyRepo
+        self.playlistRepository = playlistRepo
+        self.songRepository = songRepo
+        self.audioCacheManager = cacheManager
+        self.cacheCleanupService = cleanupService
         self.localScanner = LocalFileScanner(songRepository: songRepo)
-        self.searchService = UnifiedSearchService(providers: [
-            LocalSearchProvider(songRepository: songRepo),
-            YouTubeSearchProvider(searchCache: searchCacheRepo)
-        ])
+        self.searchService = unifiedSearch
+        self._networkMonitor = StateObject(wrappedValue: netMonitor)
         self._player = StateObject(wrappedValue: AudioPlayerManager(
             historyService: historyService,
             nowPlayingManager: nowPlaying,
-            audioCacheManager: audioCacheManager,
-            youtubeResolver: youtubeResolver
+            audioCacheManager: cacheManager,
+            youtubeResolver: youtubeResolver,
+            soundCloudResolver: scResolver,
+            searchService: unifiedSearch,
+            networkMonitor: netMonitor
         ))
     }
 
@@ -42,10 +67,15 @@ struct EasilyListenApp: App {
                 localScanner: localScanner,
                 searchService: searchService,
                 historyRepository: historyRepository,
+                playlistRepository: playlistRepository,
+                songRepository: songRepository,
+                audioCacheManager: audioCacheManager,
+                networkMonitor: networkMonitor,
                 player: player
             )
             .task {
                 try? await database.prepare()
+                await cacheCleanupService.startPeriodicCleanup()
             }
         }
         .onChange(of: scenePhase) { _, newPhase in

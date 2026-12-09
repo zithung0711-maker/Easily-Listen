@@ -1,5 +1,12 @@
 import Foundation
 
+/// Phân loại nguồn tải audio cho `AudioCacheManager`.
+enum AudioSource: Sendable {
+    case progressive(URL)
+    case hls(URL)
+    case localFile(URL)
+}
+
 enum AudioCacheError: Error, LocalizedError, Sendable {
     case invalidResponse
     case downloadFailed(String)
@@ -14,10 +21,11 @@ enum AudioCacheError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Quản lý tải toàn bộ file audio về `Caches/EasilyListen/Audio/` trước khi phát (pre-buffer).
+/// Quản lý tải file audio về cache (progressive & HLS), pin theo playlist offline và dọn cache quá 30 ngày.
 actor AudioCacheManager {
     private let cacheRepository: CacheRepository
     private let songRepository: SongRepository
+    private let hlsDownloader = HLSAssetDownloader()
 
     init(cacheRepository: CacheRepository, songRepository: SongRepository) {
         self.cacheRepository = cacheRepository
@@ -35,27 +43,145 @@ actor AudioCacheManager {
             .appendingPathComponent("Audio", isDirectory: true)
     }
 
-    /// Kiểm tra bài hát đã có file cache hợp lệ trên máy chưa; nếu có thì cập nhật `last_played_at`.
+    /// Kiểm tra nhanh bài hát đã có trong cache vật lý hay chưa (không cập nhật `last_played_at`).
+    func isCached(songId: String) async -> Bool {
+        guard let record = try? await cacheRepository.fetch(songId: songId) else {
+            return false
+        }
+        return Self.resolveStoredURL(for: record.cachePath) != nil
+    }
+
+    /// Kiểm tra bài hát đã có file/gói `.movpkg` cache hợp lệ chưa; nếu có thì cập nhật `last_played_at`.
     func cachedFileURL(for songId: String) async -> URL? {
         guard let record = try? await cacheRepository.fetch(songId: songId) else {
             return nil
         }
 
-        let fileURL = Self.cachesRootDirectory().appendingPathComponent(record.cachePath)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            // File đã bị hệ điều hành xoá khi thiếu dung lượng → dọn record cũ.
+        guard let resolvedURL = Self.resolveStoredURL(for: record.cachePath) else {
             try? await cacheRepository.delete(songId: songId)
             return nil
         }
 
         try? await cacheRepository.touchLastPlayed(songId: songId, at: Date())
-        return fileURL
+        return resolvedURL
     }
 
-    /// Tải toàn bộ file audio streaming về `Caches/EasilyListen/Audio/` và lưu vào `audio_cache`.
+    /// Điểm vào thống nhất cho M3: tải local copy, progressive (YouTube/SC) hoặc HLS (SoundCloud `.m3u8`).
+    func downloadAndCache(
+        song: UnifiedSong,
+        stream: ResolvedAudioStream? = nil,
+        isHLS: Bool = false,
+        pinnedByPlaylistId: String? = nil,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        switch song.playInfo {
+        case .localFile(let localURL):
+            return try await copyLocalToCache(localURL, song: song, pinnedByPlaylistId: pinnedByPlaylistId)
+
+        case .streaming(let fallbackURL, let expiresAt, let videoId, let sourceType):
+            let resolved = stream ?? ResolvedAudioStream(
+                url: fallbackURL,
+                expiresAt: expiresAt ?? Date().addingTimeInterval(3600),
+                contentLength: nil,
+                fileExtension: fallbackURL.pathExtension.isEmpty ? "m4a" : fallbackURL.pathExtension
+            )
+
+            let shouldUseHLS = isHLS || Self.looksLikeHLS(url: resolved.url, sourceType: sourceType)
+            if shouldUseHLS {
+                return try await downloadHLS(
+                    song: song,
+                    stream: resolved,
+                    videoId: videoId,
+                    pinnedByPlaylistId: pinnedByPlaylistId,
+                    onProgress: onProgress
+                )
+            }
+
+            return try await downloadProgressive(
+                song: song,
+                stream: resolved,
+                pinnedByPlaylistId: pinnedByPlaylistId,
+                onProgress: onProgress
+            )
+        }
+    }
+
+    /// Giữ backward-compatible cho M2 caller.
     func downloadStreaming(
         song: UnifiedSong,
         stream: ResolvedAudioStream,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        try await downloadAndCache(song: song, stream: stream, isHLS: false, onProgress: onProgress)
+    }
+
+    /// Xoá các bài cache quá `olderThanDays` (mặc định 30 ngày) và không thuộc playlist offline nào.
+    @discardableResult
+    func cleanupExpired(olderThanDays: Int = 30) async -> Int {
+        let cutoff = Date().addingTimeInterval(-Double(olderThanDays) * 86_400)
+        guard let expired = try? await cacheRepository.fetchExpiredUnpinned(olderThan: cutoff) else {
+            return 0
+        }
+
+        var removedCount = 0
+        for record in expired {
+            if let fileURL = Self.resolveStoredURL(for: record.cachePath) {
+                try? FileManager.default.removeItem(at: fileURL)
+            }
+            try? await cacheRepository.delete(songId: record.songId)
+            removedCount += 1
+        }
+        return removedCount
+    }
+
+    func pinSong(songId: String, playlistId: String) async throws {
+        try await cacheRepository.setPinned(songId: songId, playlistId: playlistId)
+    }
+
+    func unpinSong(songId: String) async throws {
+        try await cacheRepository.setPinned(songId: songId, playlistId: nil)
+    }
+
+    func unpinPlaylist(_ playlistId: String) async throws {
+        try await cacheRepository.unpinAll(playlistId: playlistId)
+    }
+
+    // MARK: - Download Implementations
+
+    private func copyLocalToCache(
+        _ sourceURL: URL,
+        song: UnifiedSong,
+        pinnedByPlaylistId: String?
+    ) async throws -> URL {
+        let dir = try Self.ensureCacheDirectory()
+        let safeId = Self.sanitizeFileName(song.id)
+        let ext = sourceURL.pathExtension.isEmpty ? "mp3" : sourceURL.pathExtension
+        let relativePath = "EasilyListen/Audio/\(safeId).\(ext)"
+        let destinationURL = dir.appendingPathComponent("\(safeId).\(ext)")
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: destinationURL.path) {
+            try fm.copyItem(at: sourceURL, to: destinationURL)
+        }
+        Self.excludeFromBackup(destinationURL)
+
+        let size = Self.itemSize(at: destinationURL)
+        let now = Date()
+        try await cacheRepository.upsert(AudioCacheRecord(
+            songId: song.id,
+            cachePath: relativePath,
+            fileSizeBytes: size,
+            downloadedAt: now,
+            lastPlayedAt: now,
+            pinnedByPlaylistId: pinnedByPlaylistId
+        ))
+        return destinationURL
+    }
+
+    private func downloadProgressive(
+        song: UnifiedSong,
+        stream: ResolvedAudioStream,
+        pinnedByPlaylistId: String?,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         let dir = try Self.ensureCacheDirectory()
@@ -67,26 +193,64 @@ actor AudioCacheManager {
         var request = URLRequest(url: stream.url)
         request.timeoutInterval = 30
         if let contentLength = stream.contentLength, contentLength > 0 {
-            // YouTubeKit khuyến nghị gắn header Range để tránh bị YouTube bóp băng thông tải audio-only.
             request.setValue("bytes=0-\(contentLength)", forHTTPHeaderField: "Range")
         }
 
-        let downloadedURL = try await Self.performDownload(
+        let downloadedURL = try await Self.performProgressiveDownload(
             request: request,
             destinationURL: destinationURL,
             onProgress: onProgress
         )
 
-        var resourceValues = URLResourceValues()
-        resourceValues.isExcludedFromBackup = true
-        var mutableURL = downloadedURL
-        try? mutableURL.setResourceValues(resourceValues)
+        Self.excludeFromBackup(downloadedURL)
+        let size = Self.itemSize(at: downloadedURL)
+        try await persistDownloadedMetadata(
+            song: song,
+            stream: stream,
+            videoId: Self.extractVideoId(from: song),
+            storedRelativePath: relativePath,
+            fileSize: size,
+            pinnedByPlaylistId: pinnedByPlaylistId
+        )
+        return downloadedURL
+    }
 
-        let attrs = try? FileManager.default.attributesOfItem(atPath: downloadedURL.path)
-        let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    private func downloadHLS(
+        song: UnifiedSong,
+        stream: ResolvedAudioStream,
+        videoId: String?,
+        pinnedByPlaylistId: String?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        let localHLSURL = try await hlsDownloader.downloadHLS(
+            url: stream.url,
+            title: song.title,
+            onProgress: onProgress
+        )
+        Self.excludeFromBackup(localHLSURL)
+
+        let storedPath = Self.makeStoredPath(for: localHLSURL)
+        let size = Self.itemSize(at: localHLSURL)
+        try await persistDownloadedMetadata(
+            song: song,
+            stream: stream,
+            videoId: videoId,
+            storedRelativePath: storedPath,
+            fileSize: size,
+            pinnedByPlaylistId: pinnedByPlaylistId
+        )
+        return localHLSURL
+    }
+
+    private func persistDownloadedMetadata(
+        song: UnifiedSong,
+        stream: ResolvedAudioStream,
+        videoId: String?,
+        storedRelativePath: String,
+        fileSize: Int64,
+        pinnedByPlaylistId: String?
+    ) async throws {
         let now = Date()
-
-        // Đồng bộ bảng `songs` và `audio_cache` để phát lại offline và hiển thị lịch sử.
         let updatedSong = UnifiedSong(
             id: song.id,
             title: song.title,
@@ -98,7 +262,7 @@ actor AudioCacheManager {
             playInfo: .streaming(
                 url: stream.url,
                 expiresAt: stream.expiresAt,
-                videoId: Self.extractVideoId(from: song),
+                videoId: videoId,
                 sourceType: song.playInfo.sourceType
             ),
             resolvedVia: song.resolvedVia,
@@ -108,26 +272,92 @@ actor AudioCacheManager {
         try? await songRepository.upsert(updatedSong.toSongRecord(addedAt: now))
         try await cacheRepository.upsert(AudioCacheRecord(
             songId: song.id,
-            cachePath: relativePath,
+            cachePath: storedRelativePath,
             fileSizeBytes: fileSize,
             downloadedAt: now,
             lastPlayedAt: now,
-            pinnedByPlaylistId: nil
+            pinnedByPlaylistId: pinnedByPlaylistId
         ))
-
-        return downloadedURL
     }
 
     // MARK: - Helpers
 
+    private static func looksLikeHLS(url: URL, sourceType: SourceType) -> Bool {
+        if url.pathExtension.lowercased() == "m3u8" { return true }
+        if sourceType == .soundcloud && url.absoluteString.lowercased().contains("m3u8") {
+            return true
+        }
+        return false
+    }
+
+    private static func resolveStoredURL(for storedPath: String) -> URL? {
+        let fm = FileManager.default
+        let cacheCandidate = cachesRootDirectory().appendingPathComponent(storedPath)
+        if fm.fileExists(atPath: cacheCandidate.path) {
+            return cacheCandidate
+        }
+
+        let homeCandidate = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent(storedPath)
+        if fm.fileExists(atPath: homeCandidate.path) {
+            return homeCandidate
+        }
+
+        if storedPath.hasPrefix("/"), fm.fileExists(atPath: storedPath) {
+            return URL(fileURLWithPath: storedPath)
+        }
+        return nil
+    }
+
+    private static func makeStoredPath(for url: URL) -> String {
+        let cachesPath = cachesRootDirectory().standardizedFileURL.path
+        let filePath = url.standardizedFileURL.path
+        if filePath.hasPrefix(cachesPath + "/") {
+            return String(filePath.dropFirst(cachesPath.count + 1))
+        }
+
+        let homePath = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL.path
+        if filePath.hasPrefix(homePath + "/") {
+            return String(filePath.dropFirst(homePath.count + 1))
+        }
+        return filePath
+    }
+
     private static func ensureCacheDirectory() throws -> URL {
         let dir = audioCacheDirectory()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        excludeFromBackup(dir)
+        return dir
+    }
+
+    private static func excludeFromBackup(_ url: URL) {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        var mutableDir = dir
-        try? mutableDir.setResourceValues(values)
-        return dir
+        var mutableURL = url
+        try? mutableURL.setResourceValues(values)
+    }
+
+    private static func itemSize(at url: URL) -> Int64 {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
+        if !isDir.boolValue {
+            let attrs = try? fm.attributesOfItem(atPath: url.path)
+            return (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        }
+
+        // Gói `.movpkg` của HLS là một thư mục chứa nhiều segment.
+        guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        var total: Int64 = 0
+        while let fileURL = enumerator.nextObject() as? URL {
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey])
+            if let size = values?.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
     }
 
     private static func sanitizeFileName(_ value: String) -> String {
@@ -142,7 +372,7 @@ actor AudioCacheManager {
         return nil
     }
 
-    private static func performDownload(
+    private static func performProgressiveDownload(
         request: URLRequest,
         destinationURL: URL,
         onProgress: @escaping @Sendable (Double) -> Void

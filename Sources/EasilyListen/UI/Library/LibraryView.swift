@@ -179,6 +179,10 @@ struct SongRowButton: View {
         switch song.source {
         case .youtube:
             return AppTheme.danger.opacity(0.20)
+        case .soundcloud:
+            return Color(red: 1.0, green: 0.42, blue: 0.12).opacity(0.20)
+        case .spotify:
+            return Color(red: 0.12, green: 0.84, blue: 0.38).opacity(0.20)
         default:
             return AppTheme.surfaceElevated
         }
@@ -188,6 +192,10 @@ struct SongRowButton: View {
         switch song.source {
         case .youtube:
             return AppTheme.danger
+        case .soundcloud:
+            return Color(red: 1.0, green: 0.54, blue: 0.24)
+        case .spotify:
+            return Color(red: 0.18, green: 0.88, blue: 0.45)
         default:
             return AppTheme.textSecondary
         }
