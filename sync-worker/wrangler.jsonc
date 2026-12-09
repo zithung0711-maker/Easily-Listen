@@ -1,19 +1,25 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "easily-listen-sync",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-12-09",
-  "observability": {
-    "enabled": true,
-    "traces": {
-      "enabled": true
-    }
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "easily-listen-sync",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
-    }
-  ]
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "easily-listen-sync",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-09",
+	"observability": {
+		"enabled": true,
+		"traces": {
+			"enabled": true
+		}
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "easily-listen-sync",
+			"database_id": "132c1fad-2462-4339-b634-0d960bc68bcc"
+		},
+		{
+			"binding": "easily_listen_sync",
+			"database_name": "easily-listen-sync",
+			"database_id": "132c1fad-2462-4339-b634-0d960bc68bcc",
+			"remote": true
+		}
+	]
 }

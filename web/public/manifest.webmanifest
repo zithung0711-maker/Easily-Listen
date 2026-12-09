@@ -1,0 +1,18 @@
+{
+  "name": "Easily Listen",
+  "short_name": "Easily Listen",
+  "description": "Personal multi-source offline music player",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f121a",
+  "theme_color": "#0f121a",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

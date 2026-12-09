@@ -110,3 +110,21 @@ File đầu ra nằm tại `.build/EasilyListen.ipa`.
 - [ ] Lock Screen & Bluetooth: hiển thị tiêu đề/nghệ sĩ/tiến độ và điều khiển Play/Pause/Next/Prev/Tua được.
 - [ ] Build `.ipa` thành công trên Linux qua `ipeddle` (`ubuntu-ipeddle` xanh).
 - [ ] Cài đặt và mở thành công trên iPhone 13 Pro Max (iOS 27.0) qua Sideloadly.
+
+---
+
+## 6. Chạy bản Web + App Desktop Windows (PWA) & Đồng bộ giữa các thiết bị
+
+### Bước 1: Chạy Web trên laptop (1 click)
+1. Double-click [start-easily-listen.bat](start-easily-listen.bat) (cần sẵn Python 3.10+ và Node.js 18+).
+2. Lần đầu chạy script tự tạo `server/.venv`, cài `yt-dlp` / FastAPI, build `web/dist` và tự mở `http://127.0.0.1:8787`.
+
+### Bước 2: Cài thành App Windows (PWA)
+1. Mở `http://127.0.0.1:8787` bằng **Microsoft Edge**, **Brave** hoặc **Chrome**.
+2. Bấm icon **Cài đặt ứng dụng (Install Easily Listen)** ở cuối thanh địa chỉ → app mở thành cửa sổ riêng như phần mềm Windows và có shortcut trên Desktop/Start Menu.
+3. Chép nhạc local laptop vào `server/data/music/` rồi bấm **Quét nhạc local**.
+
+### Bước 3: Bật đồng bộ Playlist giữa laptop và nhiều iPhone
+- **Trên Web / Desktop PWA:** bấm **Đồng bộ Cloud** ở thanh trái → nhập URL `https://easily-listen-sync.easilylisten-personal.workers.dev` + `SYNC_TOKEN` → **Lưu & Đồng bộ ngay**.
+- **Trên mỗi iPhone:** tab **Playlist → icon đồng bộ góc trái trên** → nhập đúng URL + `SYNC_TOKEN` → **Đồng bộ ngay**.
+- Từ đó tạo/sửa/xoá playlist ở bất kỳ máy nào đều đồng bộ 2 chiều; bài nhạc trong playlist `Offline` tự động được tải cache về từng máy.
