@@ -1,0 +1,135 @@
+import SwiftUI
+
+struct RootTabView: View {
+    let localScanner: LocalFileScanner
+    let searchService: UnifiedSearchService
+    let historyRepository: HistoryRepository
+    @Bindable var player: AudioPlayerManager
+
+    @State private var isPlayerPresented = false
+
+    var body: some View {
+        TabView {
+            NavigationStack {
+                LibraryView(localScanner: localScanner, player: player)
+            }
+            .safeAreaInset(edge: .bottom) {
+                miniPlayerInset
+            }
+            .tabItem {
+                Label("Thư viện", systemImage: "music.note.list")
+            }
+
+            NavigationStack {
+                SearchView(searchService: searchService, player: player)
+            }
+            .safeAreaInset(edge: .bottom) {
+                miniPlayerInset
+            }
+            .tabItem {
+                Label("Tìm kiếm", systemImage: "magnifyingglass")
+            }
+
+            NavigationStack {
+                HistoryView(historyRepository: historyRepository, player: player)
+            }
+            .safeAreaInset(edge: .bottom) {
+                miniPlayerInset
+            }
+            .tabItem {
+                Label("Lịch sử", systemImage: "clock.arrow.circlepath")
+            }
+        }
+        .tint(AppTheme.accent)
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $isPlayerPresented) {
+            PlayerView(player: player)
+        }
+        .alert(
+            "Lỗi phát nhạc",
+            isPresented: Binding(
+                get: { player.errorMessage != nil },
+                set: { if !$0 { player.errorMessage = nil } }
+            )
+        ) {
+            Button("Đóng", role: .cancel) {
+                player.errorMessage = nil
+            }
+        } message: {
+            Text(player.errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var miniPlayerInset: some View {
+        if let song = player.currentSong {
+            MiniPlayerBar(song: song, isPlaying: player.isPlaying, onTap: {
+                isPlayerPresented = true
+            }, onTogglePlayPause: {
+                player.togglePlayPause()
+            }, onNext: {
+                player.next()
+            })
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+        }
+    }
+}
+
+private struct MiniPlayerBar: View {
+    let song: UnifiedSong
+    let isPlaying: Bool
+    let onTap: () -> Void
+    let onTogglePlayPause: () -> Void
+    let onNext: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(AppTheme.surfaceElevated)
+                    .frame(width: 42, height: 42)
+                Image(systemName: "music.note")
+                    .foregroundStyle(AppTheme.accent)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text(song.artist)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(action: onTogglePlayPause) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.title3)
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onNext) {
+                Image(systemName: "forward.fill")
+                    .font(.body)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppTheme.surfaceElevated, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+    }
+}
