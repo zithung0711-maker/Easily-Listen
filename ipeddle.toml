@@ -6,3 +6,6 @@ version = "0.1.0"
 build = "1"
 info-plist = "Info.plist"
 device-family = ["iphone"]
+# Workaround for swiftlang/swift#93532 (Swift 6.2-6.4 weakly references
+# _swift_coroFrameAlloc with runtime malloc fallback; missing from iOS 18.6 SDK stubs).
+swiftc-flags = ["-Xlinker", "-U", "-Xlinker", "_swift_coroFrameAlloc"]

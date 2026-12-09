@@ -22,19 +22,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y binutils git libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev pkg-config tzdata unzip zlib1g-dev libtool-bin python3-pip pipx
-      - name: Install Swift 6.1.2 toolchain
-        run: |
-          sudo mkdir -p /opt/swift-6.1.2
-          curl -fsSL https://download.swift.org/swift-6.1.2-release/ubuntu2404/swift-6.1.2-RELEASE/swift-6.1.2-RELEASE-ubuntu24.04.tar.gz | sudo tar -xz -C /opt/swift-6.1.2 --strip-components=1
-          /opt/swift-6.1.2/usr/bin/swift --version
-          echo "/opt/swift-6.1.2/usr/bin" >> "$GITHUB_PATH"
       - name: Install ipeddle
         run: |
           pipx install 'ipeddle[icons]'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run ipeddle setup and doctor
         run: |
-          ipeddle setup --swift /opt/swift-6.1.2
+          ipeddle setup
           ipeddle doctor
       - name: Build IPA and inspect
         run: IPEDDLE_VERBOSE=1 ipeddle build . --inspect
