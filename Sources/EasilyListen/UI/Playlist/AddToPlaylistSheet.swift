@@ -51,6 +51,7 @@ struct AddToPlaylistSheet: View {
     let song: UnifiedSong
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var player: AudioPlayerManager
 
     @Environment(\.dismiss) private var dismiss
@@ -143,6 +144,8 @@ struct AddToPlaylistSheet: View {
 
         try? await songRepository.upsert(song.toSongRecord(relativeFilePath: relPath))
         try? await playlistRepository.addSong(playlistId: playlist.id, songId: song.id)
+        syncService.markPlaylistSongModified(playlistId: playlist.id, songId: song.id)
+        syncService.markPlaylistModified(id: playlist.id)
         if playlist.isOfflinePinned {
             Task {
                 await player.cacheSongForOfflinePlaylist(song, playlistId: playlist.id)

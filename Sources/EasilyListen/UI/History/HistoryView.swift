@@ -4,6 +4,7 @@ struct HistoryView: View {
     let historyRepository: HistoryRepository
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var player: AudioPlayerManager
 
     @State private var continueEntries: [HistoryEntry] = []
@@ -127,6 +128,7 @@ struct HistoryView: View {
                 song: song,
                 playlistRepository: playlistRepository,
                 songRepository: songRepository,
+                syncService: syncService,
                 player: player
             )
         }

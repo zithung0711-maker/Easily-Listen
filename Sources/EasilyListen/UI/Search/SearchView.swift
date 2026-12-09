@@ -4,6 +4,7 @@ struct SearchView: View {
     let searchService: UnifiedSearchService
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var player: AudioPlayerManager
 
     @State private var query = ""
@@ -80,6 +81,7 @@ struct SearchView: View {
                 song: song,
                 playlistRepository: playlistRepository,
                 songRepository: songRepository,
+                syncService: syncService,
                 player: player
             )
         }

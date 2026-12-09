@@ -5,6 +5,7 @@ struct PlaylistDetailView: View {
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
     let audioCacheManager: AudioCacheManager
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var player: AudioPlayerManager
 
     @State private var songs: [UnifiedSong] = []
@@ -18,12 +19,14 @@ struct PlaylistDetailView: View {
         playlistRepository: PlaylistRepository,
         songRepository: SongRepository,
         audioCacheManager: AudioCacheManager,
+        syncService: PlaylistSyncService,
         player: AudioPlayerManager
     ) {
         self._playlist = State(initialValue: playlist)
         self.playlistRepository = playlistRepository
         self.songRepository = songRepository
         self.audioCacheManager = audioCacheManager
+        self.syncService = syncService
         self.player = player
         self._isOfflinePinned = State(initialValue: playlist.isOfflinePinned)
     }
@@ -106,6 +109,7 @@ struct PlaylistDetailView: View {
                 song: song,
                 playlistRepository: playlistRepository,
                 songRepository: songRepository,
+                syncService: syncService,
                 player: player
             )
         }
@@ -179,6 +183,8 @@ struct PlaylistDetailView: View {
 
     private func addSongToPlaylist(_ song: UnifiedSong) async {
         try? await playlistRepository.addSong(playlistId: playlist.id, songId: song.id)
+        syncService.markPlaylistSongModified(playlistId: playlist.id, songId: song.id)
+        syncService.markPlaylistModified(id: playlist.id)
         await reloadSongs()
         if isOfflinePinned {
             await player.cacheSongForOfflinePlaylist(song, playlistId: playlist.id)
@@ -191,7 +197,9 @@ struct PlaylistDetailView: View {
             for song in removed {
                 try? await playlistRepository.removeSong(playlistId: playlist.id, songId: song.id)
                 try? await audioCacheManager.unpinSong(songId: song.id)
+                syncService.markPlaylistSongDeleted(playlistId: playlist.id, songId: song.id)
             }
+            syncService.markPlaylistModified(id: playlist.id)
             await reloadSongs()
         }
     }
@@ -201,11 +209,16 @@ struct PlaylistDetailView: View {
         let orderedIds = songs.map(\.id)
         Task {
             try? await playlistRepository.reorderSongs(playlistId: playlist.id, orderedSongIds: orderedIds)
+            for songId in orderedIds {
+                syncService.markPlaylistSongModified(playlistId: playlist.id, songId: songId)
+            }
+            syncService.markPlaylistModified(id: playlist.id)
         }
     }
 
     private func applyOfflinePinChange(isPinned: Bool) async {
         try? await playlistRepository.setOfflinePinned(playlistId: playlist.id, isPinned: isPinned)
+        syncService.markPlaylistModified(id: playlist.id)
         if isPinned {
             for song in songs {
                 await player.cacheSongForOfflinePlaylist(song, playlistId: playlist.id)

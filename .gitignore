@@ -5,3 +5,11 @@ Config.plist
 .DS_Store
 *.xcodeproj
 DerivedData/
+node_modules/
+.wrangler/
+.dev.vars
+web/dist/
+server/.venv/
+server/__pycache__/
+*.pyc
+server/data/

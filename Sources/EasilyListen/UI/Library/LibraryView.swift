@@ -5,6 +5,7 @@ struct LibraryView: View {
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
     let audioCacheManager: AudioCacheManager
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var player: AudioPlayerManager
 
     @State private var songs: [UnifiedSong] = []
@@ -70,6 +71,7 @@ struct LibraryView: View {
                 song: song,
                 playlistRepository: playlistRepository,
                 songRepository: songRepository,
+                syncService: syncService,
                 player: player
             )
         }

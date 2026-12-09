@@ -113,4 +113,35 @@ struct PlaylistRepository: Sendable {
         try await database.execute("DELETE FROM playlist_songs WHERE playlist_id = ?;", bindings: [.text(playlistId)])
         try await database.execute("DELETE FROM playlists WHERE id = ?;", bindings: [.text(playlistId)])
     }
+
+    /// Upsert playlist từ cloud sync (giữ nguyên ID và timestamp tạo).
+    func upsertFromSync(_ record: PlaylistRecord) async throws {
+        let sql = """
+        INSERT INTO playlists (id, name, is_offline_pinned, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            is_offline_pinned = excluded.is_offline_pinned;
+        """
+        try await database.execute(sql, bindings: [
+            .text(record.id),
+            .text(record.name),
+            .integer(record.isOfflinePinned ? 1 : 0),
+            .integer(Int64(record.createdAt.timeIntervalSince1970))
+        ])
+    }
+
+    /// Thay toàn bộ danh sách bài hát trong playlist theo thứ tự từ cloud sync.
+    func replaceSongsFromSync(playlistId: String, orderedSongIds: [String]) async throws {
+        try await database.execute(
+            "DELETE FROM playlist_songs WHERE playlist_id = ?;",
+            bindings: [.text(playlistId)]
+        )
+        for (index, songId) in orderedSongIds.enumerated() {
+            try await database.execute(
+                "INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position) VALUES (?, ?, ?);",
+                bindings: [.text(playlistId), .text(songId), .integer(Int64(index))]
+            )
+        }
+    }
 }

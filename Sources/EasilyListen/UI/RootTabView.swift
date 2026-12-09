@@ -7,6 +7,7 @@ struct RootTabView: View {
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
     let audioCacheManager: AudioCacheManager
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var networkMonitor: NetworkMonitor
     @ObservedObject var player: AudioPlayerManager
 
@@ -21,6 +22,7 @@ struct RootTabView: View {
                         playlistRepository: playlistRepository,
                         songRepository: songRepository,
                         audioCacheManager: audioCacheManager,
+                        syncService: syncService,
                         player: player
                     )
                 }
@@ -36,6 +38,7 @@ struct RootTabView: View {
                         searchService: searchService,
                         playlistRepository: playlistRepository,
                         songRepository: songRepository,
+                        syncService: syncService,
                         player: player
                     )
                 }
@@ -51,6 +54,7 @@ struct RootTabView: View {
                         playlistRepository: playlistRepository,
                         songRepository: songRepository,
                         audioCacheManager: audioCacheManager,
+                        syncService: syncService,
                         player: player
                     )
                 }
@@ -66,6 +70,7 @@ struct RootTabView: View {
                         historyRepository: historyRepository,
                         playlistRepository: playlistRepository,
                         songRepository: songRepository,
+                        syncService: syncService,
                         player: player
                     )
                 }

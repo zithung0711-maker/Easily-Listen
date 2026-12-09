@@ -12,6 +12,7 @@ struct EasilyListenApp: App {
     private let cacheCleanupService: CacheCleanupService
     private let localScanner: LocalFileScanner
     private let searchService: UnifiedSearchService
+    @StateObject private var syncService: PlaylistSyncService
     @StateObject private var networkMonitor: NetworkMonitor
     @StateObject private var player: AudioPlayerManager
 
@@ -40,6 +41,11 @@ struct EasilyListenApp: App {
         ])
 
         let netMonitor = NetworkMonitor()
+        let sync = PlaylistSyncService(
+            playlistRepository: playlistRepo,
+            songRepository: songRepo,
+            audioCacheManager: cacheManager
+        )
 
         self.database = db
         self.historyRepository = historyRepo
@@ -49,6 +55,7 @@ struct EasilyListenApp: App {
         self.cacheCleanupService = cleanupService
         self.localScanner = LocalFileScanner(songRepository: songRepo)
         self.searchService = unifiedSearch
+        self._syncService = StateObject(wrappedValue: sync)
         self._networkMonitor = StateObject(wrappedValue: netMonitor)
         self._player = StateObject(wrappedValue: AudioPlayerManager(
             historyService: historyService,
@@ -70,12 +77,20 @@ struct EasilyListenApp: App {
                 playlistRepository: playlistRepository,
                 songRepository: songRepository,
                 audioCacheManager: audioCacheManager,
+                syncService: syncService,
                 networkMonitor: networkMonitor,
                 player: player
             )
             .task {
                 try? await database.prepare()
                 await cacheCleanupService.startPeriodicCleanup()
+                if syncService.isConfigured {
+                    await syncService.syncNow { songs, playlistId in
+                        for song in songs {
+                            await player.cacheSongForOfflinePlaylist(song, playlistId: playlistId)
+                        }
+                    }
+                }
             }
         }
         .onChange(of: scenePhase) { _, newPhase in

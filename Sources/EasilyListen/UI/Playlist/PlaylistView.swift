@@ -4,10 +4,12 @@ struct PlaylistView: View {
     let playlistRepository: PlaylistRepository
     let songRepository: SongRepository
     let audioCacheManager: AudioCacheManager
+    @ObservedObject var syncService: PlaylistSyncService
     @ObservedObject var player: AudioPlayerManager
 
     @State private var playlists: [PlaylistRecord] = []
     @State private var isCreatePresented = false
+    @State private var isSyncSheetPresented = false
     @State private var newName = ""
     @State private var newIsOfflinePinned = false
     @State private var renamingPlaylist: PlaylistRecord?
@@ -52,6 +54,7 @@ struct PlaylistView: View {
                                 playlistRepository: playlistRepository,
                                 songRepository: songRepository,
                                 audioCacheManager: audioCacheManager,
+                                syncService: syncService,
                                 player: player
                             )
                         } label: {
@@ -81,6 +84,7 @@ struct PlaylistView: View {
                                 Task {
                                     try? await audioCacheManager.unpinPlaylist(playlist.id)
                                     try? await playlistRepository.delete(playlistId: playlist.id)
+                                    syncService.markPlaylistDeleted(id: playlist.id)
                                     await reload()
                                 }
                             } label: {
@@ -96,6 +100,18 @@ struct PlaylistView: View {
         }
         .navigationTitle("Playlist")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    isSyncSheetPresented = true
+                } label: {
+                    if syncService.isSyncing {
+                        ProgressView().tint(AppTheme.accent)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                }
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     isCreatePresented = true
@@ -106,6 +122,11 @@ struct PlaylistView: View {
         }
         .sheet(isPresented: $isCreatePresented) {
             createSheet
+        }
+        .sheet(isPresented: $isSyncSheetPresented) {
+            SyncSettingsSheet(syncService: syncService, player: player) {
+                await reload()
+            }
         }
         .alert(
             "Đổi tên playlist",
@@ -120,6 +141,7 @@ struct PlaylistView: View {
                 guard let target = renamingPlaylist, !trimmed.isEmpty else { return }
                 Task {
                     try? await playlistRepository.rename(playlistId: target.id, name: trimmed)
+                    syncService.markPlaylistModified(id: target.id)
                     renamingPlaylist = nil
                     await reload()
                 }
@@ -127,6 +149,16 @@ struct PlaylistView: View {
             Button("Huỷ", role: .cancel) {
                 renamingPlaylist = nil
             }
+        }
+        .refreshable {
+            if syncService.isConfigured {
+                await syncService.syncNow { songs, playlistId in
+                    for song in songs {
+                        await player.cacheSongForOfflinePlaylist(song, playlistId: playlistId)
+                    }
+                }
+            }
+            await reload()
         }
         .task {
             await reload()
@@ -161,7 +193,9 @@ struct PlaylistView: View {
                         let pinned = newIsOfflinePinned
                         guard !name.isEmpty else { return }
                         Task {
-                            _ = try? await playlistRepository.create(name: name, isOfflinePinned: pinned)
+                            if let created = try? await playlistRepository.create(name: name, isOfflinePinned: pinned) {
+                                syncService.markPlaylistModified(id: created.id)
+                            }
                             await reload()
                             resetDraft()
                             isCreatePresented = false
@@ -189,8 +223,86 @@ struct PlaylistView: View {
             for item in targets {
                 try? await audioCacheManager.unpinPlaylist(item.id)
                 try? await playlistRepository.delete(playlistId: item.id)
+                syncService.markPlaylistDeleted(id: item.id)
             }
             await reload()
         }
+    }
+}
+
+private struct SyncSettingsSheet: View {
+    @ObservedObject var syncService: PlaylistSyncService
+    @ObservedObject var player: AudioPlayerManager
+    let onSynced: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppTheme.background.ignoresSafeArea()
+
+                Form {
+                    Section("Cloudflare Worker Sync") {
+                        TextField("https://easily-listen-sync....workers.dev", text: $syncService.syncBaseURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        SecureField("SYNC_TOKEN", text: $syncService.syncToken)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    .listRowBackground(AppTheme.surface)
+
+                    Section("Đồng bộ Playlist") {
+                        Button {
+                            Haptics.light()
+                            Task {
+                                await syncService.syncNow { songs, playlistId in
+                                    for song in songs {
+                                        await player.cacheSongForOfflinePlaylist(song, playlistId: playlistId)
+                                    }
+                                }
+                                await onSynced()
+                            }
+                        } label: {
+                            HStack {
+                                Text(syncService.isSyncing ? "Đang đồng bộ..." : "Đồng bộ ngay")
+                                    .foregroundStyle(AppTheme.accent)
+                                Spacer()
+                                if syncService.isSyncing {
+                                    ProgressView().tint(AppTheme.accent)
+                                }
+                            }
+                        }
+                        .disabled(syncService.isSyncing || !syncService.isConfigured)
+
+                        if let lastSync = syncService.lastSyncDate {
+                            Text("Lần cuối: \(lastSync.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+
+                        if let status = syncService.statusMessage {
+                            Text(status)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textPrimary)
+                        }
+                    }
+                    .listRowBackground(AppTheme.surface)
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("Đồng bộ Cloud")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Đóng") {
+                        dismiss()
+                    }
+                    .foregroundStyle(AppTheme.accent)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }
