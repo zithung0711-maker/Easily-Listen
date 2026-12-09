@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SearchView: View {
     let searchService: UnifiedSearchService
+    let playlistRepository: PlaylistRepository
+    let songRepository: SongRepository
     @ObservedObject var player: AudioPlayerManager
 
     @State private var query = ""
@@ -10,6 +12,7 @@ struct SearchView: View {
     @State private var isSearching = false
     @State private var searchNotice: String? = nil
     @State private var searchTask: Task<Void, Never>?
+    @State private var songForPlaylist: UnifiedSong?
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -49,7 +52,11 @@ struct SearchView: View {
                                 isDownloading: isSongDownloading,
                                 downloadProgress: isSongDownloading ? player.downloadProgress : 0
                             ) {
+                                Haptics.light()
                                 player.play(song: song, in: results)
+                            }
+                            .songContextMenu(song: song, player: player) { selected in
+                                songForPlaylist = selected
                             }
                             .listRowBackground(AppTheme.surface)
                         }
@@ -68,6 +75,14 @@ struct SearchView: View {
         }
         .navigationTitle("Tìm kiếm")
         .searchable(text: $query, prompt: "Tìm bài hát (Local, YT, SC, Spotify)...")
+        .sheet(item: $songForPlaylist) { song in
+            AddToPlaylistSheet(
+                song: song,
+                playlistRepository: playlistRepository,
+                songRepository: songRepository,
+                player: player
+            )
+        }
         .onChange(of: query) { _, newValue in
             scheduleSearch(for: newValue, filter: selectedFilter)
         }
@@ -98,6 +113,7 @@ struct SearchView: View {
     private func filterChip(title: String, filter: SourceType?) -> some View {
         let isSelected = selectedFilter == filter
         return Button {
+            Haptics.selection()
             selectedFilter = filter
         } label: {
             Text(title)

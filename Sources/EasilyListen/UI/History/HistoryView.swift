@@ -2,12 +2,15 @@ import SwiftUI
 
 struct HistoryView: View {
     let historyRepository: HistoryRepository
+    let playlistRepository: PlaylistRepository
+    let songRepository: SongRepository
     @ObservedObject var player: AudioPlayerManager
 
     @State private var continueEntries: [HistoryEntry] = []
     @State private var recentEntries: [HistoryEntry] = []
     @State private var mostPlayedEntries: [MostPlayedEntry] = []
     @State private var isLoading = false
+    @State private var songForPlaylist: UnifiedSong?
 
     var body: some View {
         ZStack {
@@ -38,6 +41,7 @@ struct HistoryView: View {
                             ForEach(continueEntries) { entry in
                                 if let song = entry.song.toUnifiedSong(documentsURL: docsURL) {
                                     Button {
+                                        Haptics.light()
                                         player.play(song: song, startAt: entry.positionSec)
                                     } label: {
                                         HStack {
@@ -55,6 +59,9 @@ struct HistoryView: View {
                                                 .foregroundStyle(AppTheme.accent)
                                         }
                                     }
+                                    .songContextMenu(song: song, player: player) { selected in
+                                        songForPlaylist = selected
+                                    }
                                     .listRowBackground(AppTheme.surface)
                                 }
                             }
@@ -66,7 +73,11 @@ struct HistoryView: View {
                             ForEach(recentEntries) { entry in
                                 if let song = entry.song.toUnifiedSong(documentsURL: docsURL) {
                                     SongRowButton(song: song, isCurrent: player.currentSong?.id == song.id) {
+                                        Haptics.light()
                                         player.play(song: song)
+                                    }
+                                    .songContextMenu(song: song, player: player) { selected in
+                                        songForPlaylist = selected
                                     }
                                     .listRowBackground(AppTheme.surface)
                                 }
@@ -79,6 +90,7 @@ struct HistoryView: View {
                             ForEach(mostPlayedEntries) { entry in
                                 if let song = entry.song.toUnifiedSong(documentsURL: docsURL) {
                                     Button {
+                                        Haptics.light()
                                         player.play(song: song)
                                     } label: {
                                         HStack {
@@ -97,6 +109,9 @@ struct HistoryView: View {
                                                 .foregroundStyle(AppTheme.textSecondary)
                                         }
                                     }
+                                    .songContextMenu(song: song, player: player) { selected in
+                                        songForPlaylist = selected
+                                    }
                                     .listRowBackground(AppTheme.surface)
                                 }
                             }
@@ -107,6 +122,14 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("Lịch sử")
+        .sheet(item: $songForPlaylist) { song in
+            AddToPlaylistSheet(
+                song: song,
+                playlistRepository: playlistRepository,
+                songRepository: songRepository,
+                player: player
+            )
+        }
         .refreshable {
             await loadHistory()
         }

@@ -1,6 +1,12 @@
 @preconcurrency import AVFoundation
 import Foundation
 
+enum RepeatMode: String, Sendable {
+    case off
+    case all
+    case one
+}
+
 /// Trình phát nhạc trung tâm dùng `AVPlayer`, hỗ trợ phát nền, hàng đợi, sự kiện gián đoạn và ghi lịch sử.
 @MainActor
 final class AudioPlayerManager: ObservableObject {
@@ -10,6 +16,8 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
+    @Published private(set) var isShuffleEnabled: Bool = false
+    @Published private(set) var repeatMode: RepeatMode = .off
     @Published private(set) var isDownloading: Bool = false
     @Published private(set) var downloadProgress: Double = 0
     @Published private(set) var loadingSongId: String?
@@ -26,6 +34,7 @@ final class AudioPlayerManager: ObservableObject {
     private let networkMonitor: NetworkMonitor
 
     private var player: AVPlayer?
+    private var originalQueue: [UnifiedSong] = []
     private var prepareTask: Task<Void, Never>?
     private var timeObserverToken: Any?
     private var notificationTokens: [any NSObjectProtocol] = []
@@ -60,10 +69,121 @@ final class AudioPlayerManager: ObservableObject {
 
     /// Phát một bài hát cụ thể kèm danh sách hàng đợi (mặc định chỉ gồm bài đó).
     func play(song: UnifiedSong, in newQueue: [UnifiedSong]? = nil, startAt startTime: TimeInterval? = nil) {
-        let resolvedQueue = newQueue?.isEmpty == false ? newQueue! : [song]
-        self.queue = resolvedQueue
-        self.currentIndex = resolvedQueue.firstIndex(where: { $0.id == song.id }) ?? 0
+        let baseQueue = newQueue?.isEmpty == false ? newQueue! : [song]
+        self.originalQueue = baseQueue
+        if isShuffleEnabled, baseQueue.count > 1 {
+            var rest = baseQueue.filter { $0.id != song.id }
+            rest.shuffle()
+            self.queue = [song] + rest
+            self.currentIndex = 0
+        } else {
+            self.queue = baseQueue
+            self.currentIndex = baseQueue.firstIndex(where: { $0.id == song.id }) ?? 0
+        }
         startCurrentItem(startAt: startTime)
+    }
+
+    func toggleShuffle() {
+        isShuffleEnabled.toggle()
+        guard !queue.isEmpty, let active = currentSong ?? queue.first else { return }
+
+        if isShuffleEnabled {
+            var rest = queue.filter { $0.id != active.id }
+            rest.shuffle()
+            queue = [active] + rest
+            currentIndex = 0
+        } else if !originalQueue.isEmpty {
+            queue = originalQueue
+            currentIndex = queue.firstIndex(where: { $0.id == active.id }) ?? 0
+        }
+    }
+
+    func cycleRepeatMode() {
+        switch repeatMode {
+        case .off:
+            repeatMode = .all
+        case .all:
+            repeatMode = .one
+        case .one:
+            repeatMode = .off
+        }
+    }
+
+    func playNext(_ song: UnifiedSong) {
+        guard !queue.isEmpty, currentSong != nil else {
+            play(song: song, in: [song])
+            return
+        }
+        let insertIndex = min(queue.count, currentIndex + 1)
+        queue.insert(song, at: insertIndex)
+        if !originalQueue.contains(where: { $0.id == song.id }) {
+            originalQueue.append(song)
+        }
+        toastMessage = "Đã thêm vào Phát tiếp theo"
+    }
+
+    func appendToQueue(_ song: UnifiedSong) {
+        guard !queue.isEmpty, currentSong != nil else {
+            play(song: song, in: [song])
+            return
+        }
+        queue.append(song)
+        originalQueue.append(song)
+        toastMessage = "Đã thêm vào hàng đợi"
+    }
+
+    func jumpToQueueIndex(_ index: Int) {
+        guard queue.indices.contains(index) else { return }
+        historyService.flush(forceCompleted: false)
+        currentIndex = index
+        startCurrentItem(startAt: nil)
+    }
+
+    func removeFromQueue(at offsets: IndexSet) {
+        guard !queue.isEmpty else { return }
+        let activeId = currentSong?.id
+        let removedCurrent = offsets.contains(currentIndex)
+        for index in offsets.sorted(by: >) where queue.indices.contains(index) {
+            queue.remove(at: index)
+        }
+
+        guard !queue.isEmpty else {
+            originalQueue = []
+            stop()
+            return
+        }
+
+        if removedCurrent {
+            currentIndex = min(currentIndex, queue.count - 1)
+            startCurrentItem(startAt: nil)
+        } else if let activeId, let updatedIndex = queue.firstIndex(where: { $0.id == activeId }) {
+            currentIndex = updatedIndex
+        }
+    }
+
+    func moveInQueue(from source: IndexSet, to destination: Int) {
+        guard !queue.isEmpty else { return }
+        let activeId = currentSong?.id
+        let moving = source.sorted().map { queue[$0] }
+        var remaining: [UnifiedSong] = []
+        var adjustedDest = destination
+
+        for (index, item) in queue.enumerated() {
+            if source.contains(index) {
+                if index < destination {
+                    adjustedDest -= 1
+                }
+            } else {
+                remaining.append(item)
+            }
+        }
+        let clampedDest = max(0, min(adjustedDest, remaining.count))
+        remaining.insert(contentsOf: moving, at: clampedDest)
+        queue = remaining
+
+        if let activeId, let updatedIndex = queue.firstIndex(where: { $0.id == activeId }) {
+            currentIndex = updatedIndex
+        }
     }
 
     func togglePlayPause() {
@@ -123,13 +243,17 @@ final class AudioPlayerManager: ObservableObject {
     func next() {
         guard !queue.isEmpty else { return }
         let nextIndex = currentIndex + 1
-        guard nextIndex < queue.count else {
+        if nextIndex < queue.count {
+            historyService.flush(forceCompleted: false)
+            currentIndex = nextIndex
+            startCurrentItem(startAt: nil)
+        } else if repeatMode == .all {
+            historyService.flush(forceCompleted: false)
+            currentIndex = 0
+            startCurrentItem(startAt: nil)
+        } else {
             stop()
-            return
         }
-        historyService.flush(forceCompleted: false)
-        currentIndex = nextIndex
-        startCurrentItem(startAt: nil)
     }
 
     func previous() {
@@ -458,8 +582,19 @@ final class AudioPlayerManager: ObservableObject {
 
     private func handleItemDidPlayToEnd() {
         historyService.flush(forceCompleted: true)
+        if repeatMode == .one {
+            seek(to: 0)
+            player?.play()
+            isPlaying = true
+            syncNowPlaying()
+            return
+        }
+
         if currentIndex + 1 < queue.count {
             currentIndex += 1
+            startCurrentItem(startAt: nil, isAutoAdvance: true)
+        } else if repeatMode == .all, !queue.isEmpty {
+            currentIndex = 0
             startCurrentItem(startAt: nil, isAutoAdvance: true)
         } else {
             stop()

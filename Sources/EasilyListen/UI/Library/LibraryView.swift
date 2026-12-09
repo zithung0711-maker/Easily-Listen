@@ -2,11 +2,16 @@ import SwiftUI
 
 struct LibraryView: View {
     let localScanner: LocalFileScanner
+    let playlistRepository: PlaylistRepository
+    let songRepository: SongRepository
+    let audioCacheManager: AudioCacheManager
     @ObservedObject var player: AudioPlayerManager
 
     @State private var songs: [UnifiedSong] = []
     @State private var isScanning = false
     @State private var errorText: String?
+    @State private var songForPlaylist: UnifiedSong?
+    @State private var isDiagnosticsPresented = false
 
     var body: some View {
         ZStack {
@@ -22,7 +27,11 @@ struct LibraryView: View {
                     List {
                         ForEach(songs) { song in
                             SongRowButton(song: song, isCurrent: player.currentSong?.id == song.id) {
+                                Haptics.light()
                                 player.play(song: song, in: songs)
+                            }
+                            .songContextMenu(song: song, player: player) { selected in
+                                songForPlaylist = selected
                             }
                             .listRowBackground(AppTheme.surface)
                         }
@@ -33,8 +42,17 @@ struct LibraryView: View {
         }
         .navigationTitle("Thư viện")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    isDiagnosticsPresented = true
+                } label: {
+                    Image(systemName: "speedometer")
+                }
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    Haptics.light()
                     Task { await rescan() }
                 } label: {
                     if isScanning {
@@ -46,6 +64,17 @@ struct LibraryView: View {
                 }
                 .disabled(isScanning)
             }
+        }
+        .sheet(item: $songForPlaylist) { song in
+            AddToPlaylistSheet(
+                song: song,
+                playlistRepository: playlistRepository,
+                songRepository: songRepository,
+                player: player
+            )
+        }
+        .sheet(isPresented: $isDiagnosticsPresented) {
+            DiagnosticsSheet(audioCacheManager: audioCacheManager)
         }
         .task {
             await loadInitialAndScan()
@@ -75,6 +104,7 @@ struct LibraryView: View {
             }
 
             Button {
+                Haptics.light()
                 Task { await rescan() }
             } label: {
                 Text("Quét lại thư mục")
@@ -108,6 +138,102 @@ struct LibraryView: View {
     }
 }
 
+private struct DiagnosticsSheet: View {
+    let audioCacheManager: AudioCacheManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isRunningBench = false
+    @State private var benchResult: FTSBenchmarkResult?
+    @State private var benchError: String?
+    @State private var cleanupMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppTheme.background.ignoresSafeArea()
+
+                List {
+                    Section("Benchmark FTS5 (1000 bài)") {
+                        Button {
+                            Task {
+                                isRunningBench = true
+                                benchError = nil
+                                do {
+                                    benchResult = try await FTSBenchmark.run1000Songs()
+                                } catch {
+                                    benchError = error.localizedDescription
+                                }
+                                isRunningBench = false
+                            }
+                        } label: {
+                            HStack {
+                                Text(isRunningBench ? "Đang chạy benchmark..." : "Chạy benchmark 1000 bài")
+                                    .foregroundStyle(AppTheme.accent)
+                                Spacer()
+                                if isRunningBench {
+                                    ProgressView().tint(AppTheme.accent)
+                                }
+                            }
+                        }
+                        .disabled(isRunningBench)
+                        .listRowBackground(AppTheme.surface)
+
+                        if let benchResult {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Insert \(benchResult.songCount) bài: \(String(format: "%.1f", benchResult.insertDurationMs)) ms")
+                                Text("Search TB: \(String(format: "%.2f", benchResult.averageQueryMs)) ms | Max: \(String(format: "%.2f", benchResult.maxQueryMs)) ms")
+                                    .foregroundStyle(benchResult.maxQueryMs < 100 ? AppTheme.accent : AppTheme.danger)
+                                Text("Tổng kết quả khớp (10 truy vấn): \(benchResult.sampleHitCount)")
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            .font(.caption.monospacedDigit())
+                            .listRowBackground(AppTheme.surface)
+                        }
+
+                        if let benchError {
+                            Text(benchError)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.danger)
+                                .listRowBackground(AppTheme.surface)
+                        }
+                    }
+
+                    Section("Cache Offline") {
+                        Button {
+                            Task {
+                                let removed = await audioCacheManager.cleanupExpired(olderThanDays: 30)
+                                cleanupMessage = "Đã xoá \(removed) bài cache quá 30 ngày (giữ nguyên bài pin)."
+                            }
+                        } label: {
+                            Text("Dọn cache quá 30 ngày ngay")
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                        .listRowBackground(AppTheme.surface)
+
+                        if let cleanupMessage {
+                            Text(cleanupMessage)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .listRowBackground(AppTheme.surface)
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("Kiểm tra hiệu năng")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Đóng") {
+                        dismiss()
+                    }
+                    .foregroundStyle(AppTheme.accent)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
 struct SongRowButton: View {
     let song: UnifiedSong
     let isCurrent: Bool
@@ -118,17 +244,21 @@ struct SongRowButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(isCurrent ? AppTheme.accent.opacity(0.2) : AppTheme.surfaceElevated)
-                        .frame(width: 44, height: 44)
-                    if isDownloading {
+                if isDownloading {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(AppTheme.surfaceElevated)
+                            .frame(width: 44, height: 44)
                         ProgressView()
                             .tint(AppTheme.accent)
-                    } else {
-                        Image(systemName: isCurrent ? "waveform" : "music.note")
-                            .foregroundStyle(isCurrent ? AppTheme.accent : AppTheme.textSecondary)
                     }
+                } else {
+                    CachedThumbnailView(
+                        url: song.thumbnailURL,
+                        size: 44,
+                        cornerRadius: 8,
+                        isCurrent: isCurrent
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 3) {

@@ -10,6 +10,8 @@ struct PlaylistView: View {
     @State private var isCreatePresented = false
     @State private var newName = ""
     @State private var newIsOfflinePinned = false
+    @State private var renamingPlaylist: PlaylistRecord?
+    @State private var renameText = ""
 
     var body: some View {
         ZStack {
@@ -68,6 +70,23 @@ struct PlaylistView: View {
                                 }
                             }
                         }
+                        .contextMenu {
+                            Button {
+                                renamingPlaylist = playlist
+                                renameText = playlist.name
+                            } label: {
+                                Label("Đổi tên", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await audioCacheManager.unpinPlaylist(playlist.id)
+                                    try? await playlistRepository.delete(playlistId: playlist.id)
+                                    await reload()
+                                }
+                            } label: {
+                                Label("Xoá playlist", systemImage: "trash")
+                            }
+                        }
                         .listRowBackground(AppTheme.surface)
                     }
                     .onDelete(perform: deletePlaylists)
@@ -87,6 +106,27 @@ struct PlaylistView: View {
         }
         .sheet(isPresented: $isCreatePresented) {
             createSheet
+        }
+        .alert(
+            "Đổi tên playlist",
+            isPresented: Binding(
+                get: { renamingPlaylist != nil },
+                set: { if !$0 { renamingPlaylist = nil } }
+            )
+        ) {
+            TextField("Tên mới", text: $renameText)
+            Button("Lưu") {
+                let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let target = renamingPlaylist, !trimmed.isEmpty else { return }
+                Task {
+                    try? await playlistRepository.rename(playlistId: target.id, name: trimmed)
+                    renamingPlaylist = nil
+                    await reload()
+                }
+            }
+            Button("Huỷ", role: .cancel) {
+                renamingPlaylist = nil
+            }
         }
         .task {
             await reload()

@@ -93,6 +93,22 @@ struct PlaylistRepository: Sendable {
         )
     }
 
+    func rename(playlistId: String, name: String) async throws {
+        try await database.execute(
+            "UPDATE playlists SET name = ? WHERE id = ?;",
+            bindings: [.text(name), .text(playlistId)]
+        )
+    }
+
+    func reorderSongs(playlistId: String, orderedSongIds: [String]) async throws {
+        for (index, songId) in orderedSongIds.enumerated() {
+            try await database.execute(
+                "UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?;",
+                bindings: [.integer(Int64(index)), .text(playlistId), .text(songId)]
+            )
+        }
+    }
+
     func delete(playlistId: String) async throws {
         try await database.execute("DELETE FROM playlist_songs WHERE playlist_id = ?;", bindings: [.text(playlistId)])
         try await database.execute("DELETE FROM playlists WHERE id = ?;", bindings: [.text(playlistId)])

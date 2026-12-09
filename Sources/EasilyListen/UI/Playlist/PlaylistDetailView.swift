@@ -11,6 +11,7 @@ struct PlaylistDetailView: View {
     @State private var isAddSongPresented = false
     @State private var librarySongs: [UnifiedSong] = []
     @State private var isOfflinePinned: Bool
+    @State private var songForPlaylist: UnifiedSong?
 
     init(
         playlist: PlaylistRecord,
@@ -45,6 +46,7 @@ struct PlaylistDetailView: View {
                     }
                     .tint(AppTheme.accent)
                     .onChange(of: isOfflinePinned) { _, newValue in
+                        Haptics.selection()
                         Task {
                             await applyOfflinePinChange(isPinned: newValue)
                         }
@@ -64,11 +66,16 @@ struct PlaylistDetailView: View {
                                 song: song,
                                 isCurrent: player.currentSong?.id == song.id
                             ) {
+                                Haptics.light()
                                 player.play(song: song, in: songs)
+                            }
+                            .songContextMenu(song: song, player: player) { selected in
+                                songForPlaylist = selected
                             }
                             .listRowBackground(AppTheme.surface)
                         }
                         .onDelete(perform: removeSongs)
+                        .onMove(perform: moveSongs)
                     }
                 }
             }
@@ -76,7 +83,11 @@ struct PlaylistDetailView: View {
         }
         .navigationTitle(playlist.name)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !songs.isEmpty {
+                    EditButton()
+                        .foregroundStyle(AppTheme.accent)
+                }
                 Button {
                     Task {
                         await loadAllKnownSongs()
@@ -89,6 +100,14 @@ struct PlaylistDetailView: View {
         }
         .sheet(isPresented: $isAddSongPresented) {
             addSongSheet
+        }
+        .sheet(item: $songForPlaylist) { song in
+            AddToPlaylistSheet(
+                song: song,
+                playlistRepository: playlistRepository,
+                songRepository: songRepository,
+                player: player
+            )
         }
         .task {
             await reloadSongs()
@@ -162,7 +181,6 @@ struct PlaylistDetailView: View {
         try? await playlistRepository.addSong(playlistId: playlist.id, songId: song.id)
         await reloadSongs()
         if isOfflinePinned {
-            // Nếu playlist đang bật Offline → ghim và tự tải nền nếu bài chưa cache.
             await player.cacheSongForOfflinePlaylist(song, playlistId: playlist.id)
         }
     }
@@ -172,10 +190,17 @@ struct PlaylistDetailView: View {
         Task {
             for song in removed {
                 try? await playlistRepository.removeSong(playlistId: playlist.id, songId: song.id)
-                // Bỏ khỏi group offline → xoá pinned_by_playlist_id để bài quay lại rule 30 ngày.
                 try? await audioCacheManager.unpinSong(songId: song.id)
             }
             await reloadSongs()
+        }
+    }
+
+    private func moveSongs(from source: IndexSet, to destination: Int) {
+        songs.move(fromOffsets: source, toOffset: destination)
+        let orderedIds = songs.map(\.id)
+        Task {
+            try? await playlistRepository.reorderSongs(playlistId: playlist.id, orderedSongIds: orderedIds)
         }
     }
 

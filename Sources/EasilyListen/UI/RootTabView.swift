@@ -16,7 +16,13 @@ struct RootTabView: View {
         ZStack(alignment: .top) {
             TabView {
                 NavigationStack {
-                    LibraryView(localScanner: localScanner, player: player)
+                    LibraryView(
+                        localScanner: localScanner,
+                        playlistRepository: playlistRepository,
+                        songRepository: songRepository,
+                        audioCacheManager: audioCacheManager,
+                        player: player
+                    )
                 }
                 .safeAreaInset(edge: .bottom) {
                     miniPlayerInset
@@ -26,7 +32,12 @@ struct RootTabView: View {
                 }
 
                 NavigationStack {
-                    SearchView(searchService: searchService, player: player)
+                    SearchView(
+                        searchService: searchService,
+                        playlistRepository: playlistRepository,
+                        songRepository: songRepository,
+                        player: player
+                    )
                 }
                 .safeAreaInset(edge: .bottom) {
                     miniPlayerInset
@@ -51,7 +62,12 @@ struct RootTabView: View {
                 }
 
                 NavigationStack {
-                    HistoryView(historyRepository: historyRepository, player: player)
+                    HistoryView(
+                        historyRepository: historyRepository,
+                        playlistRepository: playlistRepository,
+                        songRepository: songRepository,
+                        player: player
+                    )
                 }
                 .safeAreaInset(edge: .bottom) {
                     miniPlayerInset
@@ -159,13 +175,7 @@ private struct MiniPlayerBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(AppTheme.surfaceElevated)
-                    .frame(width: 42, height: 42)
-                Image(systemName: "music.note")
-                    .foregroundStyle(AppTheme.accent)
-            }
+            CachedThumbnailView(url: song.thumbnailURL, size: 42, isCurrent: true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
