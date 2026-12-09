@@ -1,0 +1,112 @@
+# Easily Listen
+
+App nghe nhạc cá nhân native iOS (SwiftUI + AVFoundation + SQLite3 FTS5), không quảng cáo, tự động cache offline 30 ngày, hỗ trợ Group Offline pin vĩnh viễn và đóng gói `.ipa` trên Linux bằng `ipeddle` (không cần Mac).
+
+## Tech Stack đã verify
+- **Ngôn ngữ / UI:** Swift 6+ (`@MainActor`, `Sendable`, `@preconcurrency import AVFoundation`), SwiftUI thuần (iOS 17+, không dùng `#Preview`, không dùng `.xcassets`).
+- **Database:** SQLite3 raw C API (WAL mode, FTS5 + 3 trigger đồng bộ, migration `user_version = 1`).
+- **Dependencies (`Package.swift`):**
+  - `apple/swift-collections` (`1.1.4`, `OrderedCollections`)
+  - `b5i/YouTubeKit` (`2.8.0`)
+  - `sqlite3` system library
+- **Nguồn nhạc:**
+  - **Local:** quét `Documents/EasilyListen/Music/` (hiện trực tiếp trong ứng dụng Tệp / Files).
+  - **YouTube:** search + extract audio-only qua `YouTubeKit`, pre-buffer toàn bộ file trước khi phát.
+  - **SoundCloud:** tự extract public `client_id` runtime (3 fallback regex/`__sc_hydration`, cache `UserDefaults`, retry 401 đúng 1 lần, backoff 60s khi 429), hỗ trợ tải HLS `.m3u8` qua `AVAssetDownloadURLSession`, bài `SNIP` (Go+ only) tự fallback qua YouTube.
+  - **Spotify (metadata-only):** Spotify Web API lấy metadata, tự resolve âm thanh qua YouTube/SoundCloud.
+
+---
+
+## 1. Lấy file `.ipa` từ GitHub Actions (Nhanh nhất)
+
+Mỗi lần push lên `main`, workflow [.github/workflows/build.yml](.github/workflows/build.yml) chạy 2 job:
+1. `macos-verify`: compile kiểm chứng trên `xcodebuild` (iOS Simulator).
+2. `ubuntu-ipeddle`: build `.ipa` unsigned trên `ubuntu-24.04` bằng `ipeddle`.
+
+Cách tải `.ipa`:
+1. Vào tab **Actions** trên GitHub repo → chọn run mới nhất đã xanh cả 2 job.
+2. Cuộn xuống mục **Artifacts** → tải **`EasilyListen-ipa`**.
+3. Giải nén ra file `EasilyListen.ipa`.
+
+---
+
+## 2. Tự build `.ipa` trên Linux / WSL2 Ubuntu 24.04
+
+Nếu muốn build trực tiếp trên máy Linux hoặc Windows WSL2 Ubuntu:
+
+### Bước 1: Cài thư viện hệ thống & `ipeddle`
+```bash
+sudo apt-get update
+sudo apt-get install -y binutils git libc6-dev libcurl4-openssl-dev libedit2 \
+  libgcc-13-dev libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev \
+  pkg-config tzdata unzip zlib1g-dev libtool-bin python3-pip pipx
+
+pipx install 'ipeddle[icons]'
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### Bước 2: Setup toolchain + iOS SDK (chỉ làm 1 lần, cần ~4 GB trống)
+```bash
+ipeddle setup
+ipeddle doctor
+```
+
+### Bước 3: Build & kiểm tra `.ipa`
+```bash
+git clone https://github.com/zithung0711-maker/Easily-Listen.git
+cd Easily-Listen
+IPEDDLE_VERBOSE=1 ipeddle build . --inspect
+```
+File đầu ra nằm tại `.build/EasilyListen.ipa`.
+
+---
+
+## 3. Cài đặt lên iPhone (Windows / không cần Mac)
+
+### Cách A: Sideloadly (khuyên dùng trên Windows)
+1. Cài **iTunes** (bản tải trực tiếp từ Apple, không phải Microsoft Store) và **Sideloadly** (`sideloadly.io`).
+2. Cắm iPhone vào PC qua cáp USB, mở khoá iPhone và bấm **Tin cậy (Trust)** máy tính.
+3. Mở Sideloadly → kéo file `EasilyListen.ipa` vào ô **IPA**.
+4. Nhập Apple ID (tài khoản miễn phí dùng được), bấm **Start**.
+5. Sau khi cài xong, trên iPhone thực hiện:
+   - **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** → chọn Apple ID của bạn → **Tin cậy**.
+   - **Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển (Developer Mode)** → Bật (yêu cầu khởi động lại iPhone lần đầu).
+
+### Cách B: AltStore (tự gia hạn qua Wi-Fi)
+1. Cài AltServer trên Windows, cài AltStore lên iPhone.
+2. Mở AltStore trên iPhone → tab **My Apps** → bấm **+** → chọn `EasilyListen.ipa`.
+
+### Lưu ý gia hạn 7 ngày (Apple ID miễn phí)
+- App ký bằng Apple ID miễn phí có hạn **7 ngày**.
+- Với Sideloadly: bật tùy chọn **Automatic App Refresh** (qua Wi-Fi cùng mạng PC) hoặc cắm cáp bấm Start lại để gia hạn mà không mất dữ liệu nhạc/SQLite/cache đã tải.
+
+---
+
+## 4. Nạp nhạc Local & cấu hình Spotify sau khi cài
+
+### Nhạc Local
+1. Mở ứng dụng **Tệp (Files)** trên iPhone → **Trên iPhone của tôi** → **Easily Listen** → **Music**.
+2. Chép các file `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` vào thư mục này.
+3. Mở app Easily Listen → tab **Thư viện** → bấm nút làm mới (`↻`).
+
+### Spotify Search (tuỳ chọn, chỉ metadata)
+1. Copy `Config.example.plist` thành `Config.plist` trên máy tính (không commit lên git).
+2. Điền đủ `SPOTIFY_CLIENT_ID` và `SPOTIFY_CLIENT_SECRET` từ `developer.spotify.com`.
+3. Chép `Config.plist` vào **Tệp → Trên iPhone của tôi → Easily Listen → Config.plist**.
+
+---
+
+## 5. Checklist nghiệm thu toàn dự án (M1 – M5)
+
+- [ ] App bundle `.ipa` ≤ 20 MB (kiểm tra kích thước artifact `EasilyListen-ipa` và dung lượng app trên iPhone).
+- [ ] Khởi động app < 1 giây trên iPhone 13 Pro Max.
+- [ ] Phát nhạc nền liên tục 2 giờ, mức tụt pin ≤ 5%.
+- [ ] Benchmark FTS5 1000 bài < 100ms (Tab **Thư viện** → icon đồng hồ góc trái trên → **Chạy benchmark 1000 bài**).
+- [ ] Search đa nguồn (Local + YouTube + SoundCloud) trả kết quả < 3 giây.
+- [ ] Tap bài streaming lần đầu từ bấm đến có tiếng < 5 giây; lần 2 (đã cache) < 500ms.
+- [ ] Cache cleanup 30 ngày: bài quá 30 ngày không pin bị xoá, bài trong Group Offline giữ nguyên.
+- [ ] Group Offline: bật `Offline` hoặc thêm bài vào group → tự tải nền; xoá khỏi group → quay lại rule 30 ngày.
+- [ ] Mất mạng giữa bài: bài đang phát chạy hết từ cache (cả YouTube progressive lẫn SoundCloud HLS); bài tiếp chưa cache → dừng và hiện toast `"Mất kết nối, không thể phát bài tiếp"`.
+- [ ] Lock Screen & Bluetooth: hiển thị tiêu đề/nghệ sĩ/tiến độ và điều khiển Play/Pause/Next/Prev/Tua được.
+- [ ] Build `.ipa` thành công trên Linux qua `ipeddle` (`ubuntu-ipeddle` xanh).
+- [ ] Cài đặt và mở thành công trên iPhone 13 Pro Max (iOS 27.0) qua Sideloadly.

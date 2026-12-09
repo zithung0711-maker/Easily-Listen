@@ -119,11 +119,14 @@ Tài liệu theo dõi kế hoạch 5 milestone cho ứng dụng iOS cá nhân **
 
 ---
 
-## Milestone 4 — Playlist + Polish
-- Playlist CRUD, kéo thả, context menu `"Thêm vào playlist"`, `"Play next"`.
-- Player: shuffle, repeat (`off`/`all`/`one`), queue sheet, empty/loading states, haptics, dark mode.
-- Benchmark FTS5 với 1000 bài (< 100ms).
+## Milestone 4 — Playlist + Polish (Đã pass CI)
+- Playlist CRUD, đổi tên, kéo thả (`EditButton` + `.onMove`), context menu `"Phát tiếp theo"`, `"Thêm vào hàng đợi"`, `"Thêm vào playlist..."`.
+- Player: shuffle, repeat (`off`/`all`/`one`), queue sheet, `ThumbnailCache` (≤ 128×128), `Haptics`, dark mode.
+- Benchmark FTS5 với 1000 bài (`FTSBenchmark.run1000Songs()`, truy cập từ nút đồng hồ trong `Thư viện`).
 
 ## Milestone 5 — Build IPA + Cài đặt
-- Hướng dẫn cài Swift for Linux + `ipeddle` trên Ubuntu/Debian, verify `swift-collections` + `YouTubeKit`.
-- Build `.ipa` thành công trên CI và upload artifact; hướng dẫn cài qua Sideloadly / AltStore.
+- Đã ghi đầy đủ hướng dẫn build `.ipa` qua GitHub Actions / Linux (`ipeddle`) và cài lên iPhone bằng Sideloadly / AltStore trong `README.md`.
+- Tương thích `ipeddle` đã verify trên CI:
+  - Dùng `ObservableObject` + `@Published` thay vì macro `@Observable` (tránh lỗi `shouldNotifyObservers` với stub SDK 18.6).
+  - Dùng `SHA256Util` pure-Swift thay `CryptoKit` (tránh thiếu symbol link trên stub SDK 18.6).
+  - Pin `apple/swift-collections` ở `1.1.4`, `b5i/YouTubeKit` ở `2.8.0`, và giữ `swiftc-flags = ["-Xlinker", "-U", "-Xlinker", "_swift_coroFrameAlloc"]` trong `ipeddle.toml`.
