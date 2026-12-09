@@ -111,6 +111,8 @@ struct LibraryView: View {
 struct SongRowButton: View {
     let song: UnifiedSong
     let isCurrent: Bool
+    var isDownloading: Bool = false
+    var downloadProgress: Double = 0
     let action: () -> Void
 
     var body: some View {
@@ -120,8 +122,13 @@ struct SongRowButton: View {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(isCurrent ? AppTheme.accent.opacity(0.2) : AppTheme.surfaceElevated)
                         .frame(width: 44, height: 44)
-                    Image(systemName: isCurrent ? "waveform" : "music.note")
-                        .foregroundStyle(isCurrent ? AppTheme.accent : AppTheme.textSecondary)
+                    if isDownloading {
+                        ProgressView()
+                            .tint(AppTheme.accent)
+                    } else {
+                        Image(systemName: isCurrent ? "waveform" : "music.note")
+                            .foregroundStyle(isCurrent ? AppTheme.accent : AppTheme.textSecondary)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -135,7 +142,10 @@ struct SongRowButton: View {
                         .foregroundStyle(AppTheme.textSecondary)
                         .lineLimit(1)
 
-                    if let note = song.sourceNote {
+                    if isDownloading {
+                        ProgressView(value: downloadProgress)
+                            .tint(AppTheme.accent)
+                    } else if let note = song.sourceNote {
                         Text(note)
                             .font(.caption2)
                             .foregroundStyle(AppTheme.accent)
@@ -150,8 +160,8 @@ struct SongRowButton: View {
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(AppTheme.surfaceElevated, in: Capsule())
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .background(badgeBackground, in: Capsule())
+                        .foregroundStyle(badgeForeground)
 
                     if song.duration > 0 {
                         Text(AppTheme.formatDuration(song.duration))
@@ -163,5 +173,23 @@ struct SongRowButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var badgeBackground: Color {
+        switch song.source {
+        case .youtube:
+            return AppTheme.danger.opacity(0.20)
+        default:
+            return AppTheme.surfaceElevated
+        }
+    }
+
+    private var badgeForeground: Color {
+        switch song.source {
+        case .youtube:
+            return AppTheme.danger
+        default:
+            return AppTheme.textSecondary
+        }
     }
 }

@@ -5,6 +5,7 @@ struct SearchView: View {
     @ObservedObject var player: AudioPlayerManager
 
     @State private var query = ""
+    @State private var selectedFilter: SourceType? = nil
     @State private var results: [UnifiedSong] = []
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
@@ -14,6 +15,8 @@ struct SearchView: View {
             AppTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                filterBar
+
                 if isSearching {
                     ProgressView()
                         .tint(AppTheme.accent)
@@ -27,16 +30,24 @@ struct SearchView: View {
                             .font(.system(size: 36))
                             .foregroundStyle(AppTheme.textSecondary)
                         Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? "Nhập tên bài hát, nghệ sĩ hoặc album"
+                             ? "Nhập tên bài hát hoặc nghệ sĩ (Local, YouTube)"
                              : "Không tìm thấy bài hát phù hợp")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
                     }
                     Spacer()
                 } else {
                     List {
                         ForEach(results) { song in
-                            SongRowButton(song: song, isCurrent: player.currentSong?.id == song.id) {
+                            let isSongDownloading = player.isDownloading && player.loadingSongId == song.id
+                            SongRowButton(
+                                song: song,
+                                isCurrent: player.currentSong?.id == song.id,
+                                isDownloading: isSongDownloading,
+                                downloadProgress: isSongDownloading ? player.downloadProgress : 0
+                            ) {
                                 player.play(song: song, in: results)
                             }
                             .listRowBackground(AppTheme.surface)
@@ -47,30 +58,62 @@ struct SearchView: View {
             }
         }
         .navigationTitle("Tìm kiếm")
-        .searchable(text: $query, prompt: "Tìm trong thư viện...")
+        .searchable(text: $query, prompt: "Tìm bài hát (Local, YouTube)...")
         .onChange(of: query) { _, newValue in
-            scheduleSearch(for: newValue)
+            scheduleSearch(for: newValue, filter: selectedFilter)
+        }
+        .onChange(of: selectedFilter) { _, newFilter in
+            scheduleSearch(for: query, filter: newFilter, immediate: true)
         }
         .task {
             if results.isEmpty {
-                await executeSearch(for: query)
+                await executeSearch(for: query, filter: selectedFilter)
             }
         }
     }
 
-    private func scheduleSearch(for text: String) {
-        searchTask?.cancel()
-        searchTask = Task {
-            // Debounce >= 350ms để tránh truy vấn/gọi API liên tục khi gõ.
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            await executeSearch(for: text)
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterChip(title: "Tất cả", filter: nil)
+                filterChip(title: "Local", filter: .local)
+                filterChip(title: "YouTube", filter: .youtube)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
     }
 
-    private func executeSearch(for text: String) async {
+    private func filterChip(title: String, filter: SourceType?) -> some View {
+        let isSelected = selectedFilter == filter
+        return Button {
+            selectedFilter = filter
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(isSelected ? AppTheme.accent : AppTheme.surface, in: Capsule())
+                .foregroundStyle(isSelected ? AppTheme.background : AppTheme.textSecondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func scheduleSearch(for text: String, filter: SourceType?, immediate: Bool = false) {
+        searchTask?.cancel()
+        searchTask = Task {
+            if !immediate {
+                // Debounce >= 350ms để tránh gọi YouTube liên tục khi đang gõ.
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+            guard !Task.isCancelled else { return }
+            await executeSearch(for: text, filter: filter)
+        }
+    }
+
+    private func executeSearch(for text: String, filter: SourceType?) async {
         isSearching = true
-        let found = await searchService.search(query: text)
+        let found = await searchService.search(query: text, filter: filter)
         guard !Task.isCancelled else {
             isSearching = false
             return

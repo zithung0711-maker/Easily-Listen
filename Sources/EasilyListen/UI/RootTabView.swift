@@ -52,6 +52,11 @@ struct RootTabView: View {
                 set: { if !$0 { player.errorMessage = nil } }
             )
         ) {
+            if player.lastFailedSong != nil {
+                Button("Thử lại") {
+                    player.retryLastFailedSong()
+                }
+            }
             Button("Đóng", role: .cancel) {
                 player.errorMessage = nil
             }
@@ -62,15 +67,34 @@ struct RootTabView: View {
 
     @ViewBuilder
     private var miniPlayerInset: some View {
-        if let song = player.currentSong {
-            MiniPlayerBar(song: song, isPlaying: player.isPlaying, onTap: {
-                isPlayerPresented = true
-            }, onTogglePlayPause: {
-                player.togglePlayPause()
-            }, onNext: {
-                player.next()
-            })
-            .padding(.horizontal, 12)
+        if player.isDownloading || player.currentSong != nil {
+            VStack(spacing: 6) {
+                if player.isDownloading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(AppTheme.accent)
+                        Text("Đang tải offline \(Int(player.downloadProgress * 100))%...")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 12)
+                }
+
+                if let song = player.currentSong {
+                    MiniPlayerBar(song: song, isPlaying: player.isPlaying, onTap: {
+                        isPlayerPresented = true
+                    }, onTogglePlayPause: {
+                        player.togglePlayPause()
+                    }, onNext: {
+                        player.next()
+                    })
+                    .padding(.horizontal, 12)
+                }
+            }
             .padding(.bottom, 6)
         }
     }

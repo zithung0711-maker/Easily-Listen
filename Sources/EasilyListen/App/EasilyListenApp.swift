@@ -14,18 +14,25 @@ struct EasilyListenApp: App {
         let db = Database()
         let songRepo = SongRepository(database: db)
         let historyRepo = HistoryRepository(database: db)
+        let cacheRepo = CacheRepository(database: db)
+        let searchCacheRepo = SearchCacheRepository(database: db)
         let historyService = HistoryService(repository: historyRepo)
         let nowPlaying = NowPlayingManager()
+        let audioCacheManager = AudioCacheManager(cacheRepository: cacheRepo, songRepository: songRepo)
+        let youtubeResolver = YouTubeStreamResolver()
 
         self.database = db
         self.historyRepository = historyRepo
         self.localScanner = LocalFileScanner(songRepository: songRepo)
         self.searchService = UnifiedSearchService(providers: [
-            LocalSearchProvider(songRepository: songRepo)
+            LocalSearchProvider(songRepository: songRepo),
+            YouTubeSearchProvider(searchCache: searchCacheRepo)
         ])
         self._player = StateObject(wrappedValue: AudioPlayerManager(
             historyService: historyService,
-            nowPlayingManager: nowPlaying
+            nowPlayingManager: nowPlaying,
+            audioCacheManager: audioCacheManager,
+            youtubeResolver: youtubeResolver
         ))
     }
 

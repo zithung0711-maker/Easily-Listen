@@ -10,22 +10,42 @@ final class AudioPlayerManager: ObservableObject {
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
+    @Published private(set) var isDownloading: Bool = false
+    @Published private(set) var downloadProgress: Double = 0
+    @Published private(set) var loadingSongId: String?
+    @Published private(set) var lastFailedSong: UnifiedSong?
     @Published var errorMessage: String?
 
     private let historyService: HistoryService
     private let nowPlayingManager: NowPlayingManager
+    private let audioCacheManager: AudioCacheManager
+    private let youtubeResolver: YouTubeStreamResolver
 
     private var player: AVPlayer?
+    private var prepareTask: Task<Void, Never>?
     private var timeObserverToken: Any?
     private var notificationTokens: [any NSObjectProtocol] = []
     private var isAudioSessionActive = false
     private var shouldResumeAfterInterruption = false
 
-    init(historyService: HistoryService, nowPlayingManager: NowPlayingManager) {
+    init(
+        historyService: HistoryService,
+        nowPlayingManager: NowPlayingManager,
+        audioCacheManager: AudioCacheManager,
+        youtubeResolver: YouTubeStreamResolver
+    ) {
         self.historyService = historyService
         self.nowPlayingManager = nowPlayingManager
+        self.audioCacheManager = audioCacheManager
+        self.youtubeResolver = youtubeResolver
         setupRemoteCommands()
         setupAudioNotifications()
+    }
+
+    /// Thử phát lại bài streaming gần nhất bị lỗi mạng/extract.
+    func retryLastFailedSong() {
+        guard let song = lastFailedSong else { return }
+        play(song: song, in: queue.isEmpty ? [song] : queue)
     }
 
     /// Phát một bài hát cụ thể kèm danh sách hàng đợi (mặc định chỉ gồm bài đó).
@@ -61,6 +81,11 @@ final class AudioPlayerManager: ObservableObject {
 
     /// Dừng hẳn phát nhạc và nhả AudioSession cho app khác.
     func stop() {
+        prepareTask?.cancel()
+        prepareTask = nil
+        isDownloading = false
+        downloadProgress = 0
+        loadingSongId = nil
         historyService.flush(forceCompleted: false)
         detachTimeObserver()
         player?.pause()
@@ -116,29 +141,123 @@ final class AudioPlayerManager: ObservableObject {
 
     // MARK: - Playback Core
 
-    private func startCurrentItem(startAt startTime: TimeInterval?) {
+    private func startCurrentItem(startAt startTime: TimeInterval?, isAutoAdvance: Bool = false) {
         guard queue.indices.contains(currentIndex) else { return }
         let song = queue[currentIndex]
 
-        let playableURL: URL
+        prepareTask?.cancel()
+        prepareTask = nil
+        errorMessage = nil
+        lastFailedSong = nil
+
         switch song.playInfo {
         case .localFile(let url):
+            isDownloading = false
+            downloadProgress = 0
+            loadingSongId = nil
             guard FileManager.default.fileExists(atPath: url.path) else {
                 errorMessage = "Không tìm thấy file âm thanh trên máy: \(song.title)"
                 isPlaying = false
                 return
             }
-            playableURL = url
-        case .streaming(let url, _, _, _):
-            playableURL = url
+            beginPlayback(song: song, fileURL: url, startAt: startTime)
+
+        case .streaming(let url, let expiresAt, let videoId, let sourceType):
+            // Pre-buffer toàn bộ file về cache trước khi phát để đảm bảo mất mạng giữa bài vẫn phát hết.
+            prepareTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.prepareAndPlayStreaming(
+                    song: song,
+                    streamURL: url,
+                    expiresAt: expiresAt,
+                    videoId: videoId,
+                    sourceType: sourceType,
+                    startAt: startTime,
+                    isAutoAdvance: isAutoAdvance
+                )
+            }
+        }
+    }
+
+    private func prepareAndPlayStreaming(
+        song: UnifiedSong,
+        streamURL: URL,
+        expiresAt: Date?,
+        videoId: String?,
+        sourceType: SourceType,
+        startAt startTime: TimeInterval?,
+        isAutoAdvance: Bool
+    ) async {
+        if let cachedURL = await audioCacheManager.cachedFileURL(for: song.id) {
+            guard !Task.isCancelled else { return }
+            isDownloading = false
+            downloadProgress = 0
+            loadingSongId = nil
+            beginPlayback(song: song, fileURL: cachedURL, startAt: startTime)
+            return
         }
 
-        errorMessage = nil
-        detachTimeObserver()
+        isDownloading = true
+        loadingSongId = song.id
+        downloadProgress = 0
 
+        do {
+            let resolvedStream: ResolvedAudioStream
+            let needsReExtract = (sourceType == .youtube) && (expiresAt == nil || expiresAt! <= Date().addingTimeInterval(60))
+            if needsReExtract {
+                resolvedStream = try await youtubeResolver.resolveAudioStream(videoId: videoId ?? "")
+            } else {
+                let ext = streamURL.pathExtension.isEmpty ? "m4a" : streamURL.pathExtension
+                resolvedStream = ResolvedAudioStream(
+                    url: streamURL,
+                    expiresAt: expiresAt ?? Date().addingTimeInterval(3600),
+                    contentLength: nil,
+                    fileExtension: ext
+                )
+            }
+
+            try Task.checkCancellation()
+
+            let localURL = try await audioCacheManager.downloadStreaming(song: song, stream: resolvedStream) { [weak self] ratio in
+                Task { @MainActor [weak self] in
+                    guard let self, self.loadingSongId == song.id else { return }
+                    self.downloadProgress = ratio
+                }
+            }
+
+            try Task.checkCancellation()
+
+            isDownloading = false
+            downloadProgress = 0
+            loadingSongId = nil
+            beginPlayback(song: song, fileURL: localURL, startAt: startTime)
+        } catch is CancellationError {
+            if loadingSongId == song.id {
+                isDownloading = false
+                downloadProgress = 0
+                loadingSongId = nil
+            }
+        } catch {
+            if loadingSongId == song.id {
+                isDownloading = false
+                downloadProgress = 0
+                loadingSongId = nil
+            }
+            lastFailedSong = song
+            if isAutoAdvance {
+                stop()
+                errorMessage = "Mất kết nối, không thể phát bài tiếp"
+            } else {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func beginPlayback(song: UnifiedSong, fileURL: URL, startAt startTime: TimeInterval?) {
+        detachTimeObserver()
         activateAudioSessionIfNeeded()
 
-        let asset = AVURLAsset(url: playableURL)
+        let asset = AVURLAsset(url: fileURL)
         let item = AVPlayerItem(asset: asset)
 
         if let existingPlayer = player {
@@ -203,7 +322,7 @@ final class AudioPlayerManager: ObservableObject {
         historyService.flush(forceCompleted: true)
         if currentIndex + 1 < queue.count {
             currentIndex += 1
-            startCurrentItem(startAt: nil)
+            startCurrentItem(startAt: nil, isAutoAdvance: true)
         } else {
             stop()
         }
