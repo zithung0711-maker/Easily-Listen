@@ -18,24 +18,23 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Swift 6.1
-        uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: '6.1'
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y binutils git libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev pkg-config tzdata unzip zlib1g-dev libtool-bin python3-pip pipx
+      - name: Install Swift 6.1.2 toolchain
+        run: |
+          sudo mkdir -p /opt/swift-6.1.2
+          curl -fsSL https://download.swift.org/swift-6.1.2-release/ubuntu2404/swift-6.1.2-RELEASE/swift-6.1.2-RELEASE-ubuntu24.04.tar.gz | sudo tar -xz -C /opt/swift-6.1.2 --strip-components=1
+          /opt/swift-6.1.2/usr/bin/swift --version
+          echo "/opt/swift-6.1.2/usr/bin" >> "$GITHUB_PATH"
       - name: Install ipeddle
         run: |
           pipx install 'ipeddle[icons]'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run ipeddle setup and doctor
         run: |
-          SWIFT_BIN=$(swiftly which swift 2>/dev/null || which swift)
-          SWIFT_ROOT=$(dirname "$(dirname "$(dirname "$(readlink -f "$SWIFT_BIN")")")")
-          echo "Using Swift toolchain at: $SWIFT_ROOT"
-          ipeddle setup --swift "$SWIFT_ROOT"
+          ipeddle setup --swift /opt/swift-6.1.2
           ipeddle doctor
       - name: Build IPA and inspect
         run: IPEDDLE_VERBOSE=1 ipeddle build . --inspect
