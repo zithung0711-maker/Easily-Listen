@@ -8,7 +8,7 @@ struct EasilyListenApp: App {
     private let historyRepository: HistoryRepository
     private let localScanner: LocalFileScanner
     private let searchService: UnifiedSearchService
-    @State private var player: AudioPlayerManager
+    @StateObject private var player: AudioPlayerManager
 
     init() {
         let db = Database()
@@ -23,7 +23,7 @@ struct EasilyListenApp: App {
         self.searchService = UnifiedSearchService(providers: [
             LocalSearchProvider(songRepository: songRepo)
         ])
-        self._player = State(initialValue: AudioPlayerManager(
+        self._player = StateObject(wrappedValue: AudioPlayerManager(
             historyService: historyService,
             nowPlayingManager: nowPlaying
         ))

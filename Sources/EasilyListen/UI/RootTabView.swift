@@ -4,7 +4,7 @@ struct RootTabView: View {
     let localScanner: LocalFileScanner
     let searchService: UnifiedSearchService
     let historyRepository: HistoryRepository
-    @Bindable var player: AudioPlayerManager
+    @ObservedObject var player: AudioPlayerManager
 
     @State private var isPlayerPresented = false
 

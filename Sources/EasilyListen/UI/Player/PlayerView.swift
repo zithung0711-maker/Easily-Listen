@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct PlayerView: View {
-    @Bindable var player: AudioPlayerManager
+    @ObservedObject var player: AudioPlayerManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var isDraggingSlider = false

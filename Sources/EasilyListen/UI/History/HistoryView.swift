@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HistoryView: View {
     let historyRepository: HistoryRepository
-    @Bindable var player: AudioPlayerManager
+    @ObservedObject var player: AudioPlayerManager
 
     @State private var continueEntries: [HistoryEntry] = []
     @State private var recentEntries: [HistoryEntry] = []

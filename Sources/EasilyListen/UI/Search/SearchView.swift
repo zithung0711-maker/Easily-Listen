@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     let searchService: UnifiedSearchService
-    @Bindable var player: AudioPlayerManager
+    @ObservedObject var player: AudioPlayerManager
 
     @State private var query = ""
     @State private var results: [UnifiedSong] = []

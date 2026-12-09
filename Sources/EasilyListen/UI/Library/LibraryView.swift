@@ -2,7 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     let localScanner: LocalFileScanner
-    @Bindable var player: AudioPlayerManager
+    @ObservedObject var player: AudioPlayerManager
 
     @State private var songs: [UnifiedSong] = []
     @State private var isScanning = false

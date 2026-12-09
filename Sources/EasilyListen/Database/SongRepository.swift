@@ -73,7 +73,7 @@ struct SongRepository: Sendable {
         }
 
         let rows = try await database.query(sql, bindings: bindings)
-        return rows.compactMap(Self.mapRow)
+        return rows.compactMap { Self.mapRow($0) }
     }
 
     func fetchById(_ id: String) async throws -> SongRecord? {
@@ -85,7 +85,7 @@ struct SongRepository: Sendable {
         LIMIT 1;
         """
         let rows = try await database.query(sql, bindings: [.text(id)])
-        return rows.first.flatMap(Self.mapRow)
+        return rows.first.flatMap { Self.mapRow($0) }
     }
 
     /// Tìm kiếm nhanh qua FTS5; tự động làm sạch token để tránh lỗi cú pháp FTS5.
@@ -124,7 +124,7 @@ struct SongRepository: Sendable {
             }
 
             let rows = try await database.query(sql, bindings: bindings)
-            return rows.compactMap(Self.mapRow)
+            return rows.compactMap { Self.mapRow($0) }
         }
 
         // Fallback LIKE nếu chuỗi chỉ chứa ký tự đặc biệt.
@@ -142,7 +142,7 @@ struct SongRepository: Sendable {
         bindings.append(.integer(Int64(limit)))
 
         let rows = try await database.query(sql, bindings: bindings)
-        return rows.compactMap(Self.mapRow)
+        return rows.compactMap { Self.mapRow($0) }
     }
 
     func delete(id: String) async throws {

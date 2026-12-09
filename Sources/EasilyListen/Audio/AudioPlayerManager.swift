@@ -1,18 +1,16 @@
 @preconcurrency import AVFoundation
 import Foundation
-import Observation
 
 /// Trình phát nhạc trung tâm dùng `AVPlayer`, hỗ trợ phát nền, hàng đợi, sự kiện gián đoạn và ghi lịch sử.
 @MainActor
-@Observable
-final class AudioPlayerManager {
-    private(set) var queue: [UnifiedSong] = []
-    private(set) var currentIndex: Int = 0
-    private(set) var currentSong: UnifiedSong?
-    private(set) var isPlaying: Bool = false
-    private(set) var currentTime: TimeInterval = 0
-    private(set) var duration: TimeInterval = 0
-    var errorMessage: String?
+final class AudioPlayerManager: ObservableObject {
+    @Published private(set) var queue: [UnifiedSong] = []
+    @Published private(set) var currentIndex: Int = 0
+    @Published private(set) var currentSong: UnifiedSong?
+    @Published private(set) var isPlaying: Bool = false
+    @Published private(set) var currentTime: TimeInterval = 0
+    @Published private(set) var duration: TimeInterval = 0
+    @Published var errorMessage: String?
 
     private let historyService: HistoryService
     private let nowPlayingManager: NowPlayingManager
