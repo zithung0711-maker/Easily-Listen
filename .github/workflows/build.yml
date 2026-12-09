@@ -6,13 +6,60 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   macos-verify:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build iOS Simulator with xcodebuild
-        run: xcodebuild -scheme EasilyListen -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -scheme EasilyListen -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath /tmp/dd build
+      - name: Package Simulator .app bundle
+        run: |
+          PRODUCTS="/tmp/dd/Build/Products/Debug-iphonesimulator"
+          APP="EasilyListen.app"
+          rm -rf "$APP" EasilyListen-sim.app.zip
+          mkdir -p "$APP"
+          if [ -d "$PRODUCTS/EasilyListen.app" ]; then
+            cp -R "$PRODUCTS/EasilyListen.app/." "$APP/"
+          else
+            cp "$PRODUCTS/EasilyListen" "$APP/EasilyListen"
+            chmod +x "$APP/EasilyListen"
+          fi
+          cp Info.plist "$APP/Info.plist"
+          cp Icon.png "$APP/Icon.png"
+          if [ -d "$PRODUCTS/PackageFrameworks" ]; then
+            mkdir -p "$APP/Frameworks"
+            cp -R "$PRODUCTS/PackageFrameworks/." "$APP/Frameworks/" || true
+          fi
+          PLIST="$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleExecutable" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string EasilyListen" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundlePackageType" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundlePackageType string APPL" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleShortVersionString" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 0.1.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleVersion" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :MinimumOSVersion" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string 17.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :LSRequiresIPhoneOS" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :LSRequiresIPhoneOS bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Icon.png" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleSupportedPlatforms" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleSupportedPlatforms:0 string iPhoneSimulator" "$PLIST"
+          codesign --force --sign - --timestamp=none "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" EasilyListen-sim.app.zip
+      - name: Upload Simulator .app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EasilyListen-sim-app
+          path: EasilyListen-sim.app.zip
+          if-no-files-found: error
 
   ubuntu-ipeddle:
     runs-on: ubuntu-24.04
@@ -30,6 +77,12 @@ jobs:
         run: |
           ipeddle setup
           ipeddle doctor
+      - name: Stamp CI version for SideStore updates
+        run: |
+          VER="0.1.${{ github.run_number }}"
+          BUILD="${{ github.run_number }}"
+          sed -i "s/^version = .*/version = \"${VER}\"/" ipeddle.toml
+          sed -i "s/^build = .*/build = \"${BUILD}\"/" ipeddle.toml
       - name: Build IPA and inspect
         run: IPEDDLE_VERBOSE=1 ipeddle build . --inspect
       - name: Print ipeddle build log on failure
@@ -41,3 +94,49 @@ jobs:
           name: EasilyListen-ipa
           path: .build/EasilyListen.ipa
           if-no-files-found: error
+      - name: Publish SideStore source & IPA to GitHub Release
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="0.1.${{ github.run_number }}"
+          BUILD="${{ github.run_number }}"
+          IPA_NAME="EasilyListen-${VER}.ipa"
+          cp .build/EasilyListen.ipa "$IPA_NAME"
+          SIZE=$(stat -c%s "$IPA_NAME")
+          DATE_UTC=$(date -u +%Y-%m-%d)
+          SHORT_SHA="${GITHUB_SHA::7}"
+          REPO="${GITHUB_REPOSITORY}"
+          cat > source.json <<EOF
+          {
+            "name": "Easily Listen Personal",
+            "identifier": "com.personal.easilylisten.source",
+            "subtitle": "Easily Listen iOS builds",
+            "apps": [
+              {
+                "name": "Easily Listen",
+                "bundleIdentifier": "com.personal.easilylisten",
+                "developerName": "Personal",
+                "subtitle": "Nhẹ, không quảng cáo, cache offline 30 ngày",
+                "localizedDescription": "App nghe nhạc cá nhân đa nguồn với cache offline 30 ngày và đồng bộ Cloudflare D1.",
+                "iconURL": "https://raw.githubusercontent.com/${REPO}/main/Icon.png",
+                "tintColor": "2DD4BF",
+                "versions": [
+                  {
+                    "version": "${VER}",
+                    "buildVersion": "${BUILD}",
+                    "date": "${DATE_UTC}",
+                    "localizedDescription": "CI build #${BUILD} (${SHORT_SHA})",
+                    "downloadURL": "https://github.com/${REPO}/releases/download/latest/${IPA_NAME}",
+                    "size": ${SIZE}
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest "$IPA_NAME" source.json --title "Latest Builds" --notes "Automated SideStore release (${VER})"
+          else
+            gh release upload latest "$IPA_NAME" source.json --clobber
+          fi

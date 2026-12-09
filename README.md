@@ -128,3 +128,37 @@ File đầu ra nằm tại `.build/EasilyListen.ipa`.
 - **Trên Web / Desktop PWA:** bấm **Đồng bộ Cloud** ở thanh trái → nhập URL `https://easily-listen-sync.easilylisten-personal.workers.dev` + `SYNC_TOKEN` → **Lưu & Đồng bộ ngay**.
 - **Trên mỗi iPhone:** tab **Playlist → icon đồng bộ góc trái trên** → nhập đúng URL + `SYNC_TOKEN` → **Đồng bộ ngay**.
 - Từ đó tạo/sửa/xoá playlist ở bất kỳ máy nào đều đồng bộ 2 chiều; bài nhạc trong playlist `Offline` tự động được tải cache về từng máy.
+
+### Bước 4: Mở app không cần bật cửa sổ terminal (`EasilyListen.vbs`)
+- Double-click [EasilyListen.vbs](EasilyListen.vbs) để tự chạy server ngầm (`start-easily-listen-bg.bat`) và mở app dạng cửa sổ riêng (Brave/Edge `--app`).
+- Khi muốn dừng server chạy ngầm: chạy [stop-easily-listen.bat](stop-easily-listen.bat).
+- **Tự khởi động server khi đăng nhập Windows (Task Scheduler):**
+  1. Mở **Task Scheduler** → **Create Basic Task...** → đặt tên `Easily Listen Server`.
+  2. Trigger: **When I log on**.
+  3. Action: **Start a program** → chọn `wscript.exe`, **Add arguments**: `"C:\Users\ASUS\.gemini\antigravity\scratch\EasilyListen\start-easily-listen-bg.bat"` (hoặc chạy qua `cmd.exe /c start "" /min "C:\...\start-easily-listen-bg.bat"`).
+  4. Lưu lại → từ sau chỉ cần bấm icon PWA ngoài Desktop/Start Menu để mở ngay.
+
+---
+
+## 7. Checklist đo lường RAM / Pin / Startup / FPS
+
+- [ ] **Đo RAM:** Mở Task Manager → kiểm tra tiến trình `python.exe` (uvicorn) và `brave.exe` / `msedgewebview2.exe` trước và sau tối ưu (mục tiêu Python < 120 MB khi mới mở, tab Web < 150 MB).
+- [ ] **Đo Pin:** Windows **Settings → System → Power & battery** → xem mục **Battery usage** sau 1 giờ nghe nhạc liên tục (khi ẩn tab hoặc pin < 20%, animation tự tắt).
+- [ ] **Đo Startup:** Từ lúc double-click `EasilyListen.vbs` (hoặc icon PWA khi server đã chạy) đến khi bấm phát nhạc < 3 giây.
+- [ ] **Đo FPS:** Chrome/Brave DevTools (`F12`) → **Performance** → record 10 giây cuộn danh sách bài → FPS > 50 (mượt ~60fps).
+
+---
+
+## 8. Cập nhật app iOS qua Wi-Fi bằng SideStore (không cần cáp)
+
+Mỗi khi push code lên nhánh `main`, GitHub Actions (`ubuntu-ipeddle`) tự động build `.ipa` kèm file `source.json` và đẩy lên GitHub Release `latest`:
+
+1. Cài **SideStore** lên iPhone (chỉ cần máy tính 1 lần lúc đầu để cài SideStore và tạo pairing file).
+2. Mở SideStore → tab **Sources** → bấm **+** → dán link:
+   ```text
+   https://github.com/zithung0711-maker/Easily-Listen/releases/download/latest/source.json
+   ```
+3. Cài **Easily Listen** từ Source vừa thêm.
+4. Về sau mỗi lần push code mới lên GitHub, chỉ cần mở SideStore trên iPhone bấm **Update** để kéo bản mới qua Wi-Fi (và dùng **Shortcuts → Refresh All** hằng ngày để tự gia hạn 7 ngày).
+
+> **Lưu ý nếu repo để Private:** SideStore trên iPhone không tải trực tiếp được link `source.json` từ repo Private. Nếu giữ repo Private, anh mở app GitHub trên iPhone tải artifact `EasilyListen-ipa` rồi chọn **Share → SideStore** để cài đè; còn muốn bấm **Update** 1 chạm trong SideStore thì cần bật repo (hoặc 1 repo release riêng) sang Public (`.env` và `Config.plist` đã được `.gitignore` chặn nên không bị lộ).
