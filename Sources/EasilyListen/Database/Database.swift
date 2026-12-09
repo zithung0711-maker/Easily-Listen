@@ -69,7 +69,7 @@ enum DatabaseError: Error, LocalizedError, Sendable {
 /// Actor quản lý kết nối SQLite3 raw C API (WAL mode, FTS5, migration theo `user_version`).
 actor Database {
     private let databaseURL: URL
-    private var db: OpaquePointer?
+    private nonisolated(unsafe) var db: OpaquePointer?
 
     init(databaseURL: URL? = nil) {
         if let databaseURL {
